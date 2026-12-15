@@ -1,0 +1,15 @@
+Hello, C//!
+name = C-Slash-Slash
+a = 42 | b = 7 | pi = 3.14159 | ratio = 0.5 | fast = true
+a + 8        = 50
+a - 50       = -8
+a * 3        = 126
+a / 5        = 8
+a % 5        = 2
+(a + 8) * 2  = 100
+-b * b       = -49
+circle area  = 12.56636
+mean(a, b)   = 24.5
+acc          = 225
+a > 40 && fast = true | a == 42: true
+mask = 65535 | million = 1000000

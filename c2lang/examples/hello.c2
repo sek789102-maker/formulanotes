@@ -1,0 +1,49 @@
+// hello.c2 — the first C// program
+// C// v0.1: variables, arithmetic and print.
+
+print("Hello, C//!");
+
+// --- Variable declarations -------------------------------------------
+// `let` is immutable, `var` is mutable. Types are inferred or written explicitly.
+let a = 42;            // i64 (default integer type)
+let b: i32 = 7;
+let pi = 3.14159;      // f64 (default float type)
+let ratio: f32 = 0.5;
+let fast = true;
+let name = "C-Slash-Slash";
+
+print("name =", name);
+print("a =", a, "| b =", b, "| pi =", pi, "| ratio =", ratio, "| fast =", fast);
+
+// --- Arithmetic --------------------------------------------------------
+print("a + 8        =", a + 8);
+print("a - 50       =", a - 50);
+print("a * 3        =", a * 3);
+print("a / 5        =", a / 5);
+print("a % 5        =", a % 5);
+print("(a + 8) * 2  =", (a + 8) * 2);
+print("-b * b       =", -b * b);
+
+let radius = 2.0;
+let area = pi * radius * radius;
+print("circle area  =", area);
+
+// No implicit conversions: mixing types needs an explicit `as` cast.
+let mean = (a + b as i64) as f64 / 2.0;
+print("mean(a, b)   =", mean);
+
+// --- Mutable variables ---------------------------------------------------
+var acc: u64 = 1;
+acc *= 10;
+acc += 5;
+acc = acc * acc;
+print("acc          =", acc);
+
+// --- Comparisons and logic -----------------------------------------------
+let big = a > 40 && fast;
+print("a > 40 && fast =", big, "| a == 42:", a == 42);
+
+// Hex literals and digit separators
+let mask: u32 = 0xFF_FF;
+let million = 1_000_000;
+print("mask =", mask, "| million =", million);

@@ -1,85 +1,40 @@
-//! Semantic analysis: name resolution, static type inference/checking, mutability.
-//!
-//! Annotates every `Expr` with its type (`Expr::ty`). Rules for v0.1:
-//! - No implicit conversions between typed values; use `expr as T`.
-//! - Untyped numeric literals adopt the type their context expects
-//!   (integer literals default to `i64`, float literals to `f64`).
-//! - `let` bindings are immutable; only `var` bindings may be assigned.
+//! Expression type checking.
 
-use crate::ast::{BinOp, Expr, ExprKind, Program, Stmt, Type, UnOp};
+use super::Sema;
+use crate::ast::{BinOp, Expr, ExprKind, Type, UnOp};
 use crate::diagnostics::{CompileError, Result};
 use crate::token::Span;
-use std::collections::HashMap;
 
-struct Binding {
-    ty: Type,
-    mutable: bool,
+/// Builtin functions: name, parameter kind, result.
+/// `Float1`: one float arg (untyped literals → f64), result = arg type.
+/// `Num1`/`Num2`: one/two numeric args of the same type, result = that type.
+#[derive(Clone, Copy)]
+enum Builtin {
+    Now,
+    Threads,
+    Float1,
+    Num1,
+    Num2,
 }
 
-#[derive(Default)]
-pub struct Sema {
-    scope: HashMap<String, Binding>,
+fn builtin(name: &str) -> Option<Builtin> {
+    Some(match name {
+        "now" => Builtin::Now,
+        "threads" => Builtin::Threads,
+        "sqrt" | "exp" | "log" | "tanh" | "sin" | "cos" | "round" | "floor" | "ceil" => Builtin::Float1,
+        "abs" => Builtin::Num1,
+        "min" | "max" => Builtin::Num2,
+        _ => return None,
+    })
 }
 
-const RESERVED: &[&str] = &["print", "fn", "if", "else", "while", "for", "return", "struct"];
-
-pub fn check_program(program: &mut Program) -> Result<()> {
-    let mut sema = Sema::default();
-    for stmt in &mut program.stmts {
-        sema.stmt(stmt)?;
-    }
-    Ok(())
+pub fn is_builtin(name: &str) -> bool {
+    builtin(name).is_some()
 }
 
 impl Sema {
-    fn stmt(&mut self, stmt: &mut Stmt) -> Result<()> {
-        match stmt {
-            Stmt::Decl { name, mutable, ty, init, span } => {
-                if RESERVED.contains(&name.as_str()) || Type::from_name(name).is_some() {
-                    return Err(CompileError::new(format!("`{name}` is a reserved name"), *span));
-                }
-                if self.scope.contains_key(name) {
-                    return Err(CompileError::new(format!("variable `{name}` is already declared"), *span));
-                }
-                let actual = self.expr(init, *ty)?;
-                if let Some(declared) = ty {
-                    expect_type(*declared, actual, init.span)?;
-                }
-                *ty = Some(actual);
-                self.scope.insert(name.clone(), Binding { ty: actual, mutable: *mutable });
-            }
-            Stmt::Assign { name, op, value, span } => {
-                let binding = self.lookup(name, *span)?;
-                let (target, mutable) = (binding.ty, binding.mutable);
-                if !mutable {
-                    return Err(CompileError::new(
-                        format!("cannot assign to immutable variable `{name}` (declare it with `var`)"),
-                        *span,
-                    ));
-                }
-                let actual = self.expr(value, Some(target))?;
-                expect_type(target, actual, value.span)?;
-                if let Some(op) = op {
-                    check_arith(*op, target, *span)?;
-                }
-            }
-            Stmt::Print { args, .. } => {
-                for arg in args {
-                    self.expr(arg, None)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn lookup(&self, name: &str, span: Span) -> Result<&Binding> {
-        self.scope
-            .get(name)
-            .ok_or_else(|| CompileError::new(format!("undeclared variable `{name}`"), span))
-    }
-
     /// Type-checks `e`, preferring `expected` for untyped literals, and records the type.
-    fn expr(&mut self, e: &mut Expr, expected: Option<Type>) -> Result<Type> {
+    pub(super) fn expr(&mut self, e: &mut Expr, expected: Option<Type>) -> Result<Type> {
         let ty = self.expr_inner(e, expected)?;
         e.ty = Some(ty);
         Ok(ty)
@@ -95,7 +50,16 @@ impl Sema {
             },
             ExprKind::Bool(_) => Ok(Type::Bool),
             ExprKind::Str(_) => Ok(Type::Str),
-            ExprKind::Var(name) => Ok(self.lookup(name, span)?.ty),
+            ExprKind::Var(name) => {
+                let ty = self.lookup(name, span)?.0.ty;
+                if let Type::Tensor(_) = ty {
+                    return Err(CompileError::new(
+                        format!("tensor `{name}` must be indexed, e.g. `{name}[i]`"),
+                        span,
+                    ));
+                }
+                Ok(ty)
+            }
             ExprKind::Unary(UnOp::Neg, inner) => {
                 let ty = if let ExprKind::Int(v) = inner.kind {
                     let ty = int_literal(v, true, expected, inner.span)?;
@@ -144,18 +108,109 @@ impl Sema {
                 let hint = if target.is_numeric() { Some(target) } else { None };
                 let from = self.expr(inner, if is_untyped(inner) { hint } else { None })?;
                 let ok = (from.is_numeric() || from == Type::Bool) && target.is_numeric()
-                    || from == target;
+                    || (from == target && !matches!(from, Type::Tensor(_)));
                 if !ok {
                     return Err(CompileError::new(format!("cannot cast `{from}` to `{target}`"), span));
                 }
                 Ok(target)
+            }
+            ExprKind::Index(name, idx) => {
+                let ty = self.lookup(name, span)?.0.ty;
+                let name = name.clone();
+                self.index(&name, ty, idx, span)
+            }
+            ExprKind::Call(name, args) => {
+                let name = name.clone();
+                self.call(&name, args, expected, span)
+            }
+            ExprKind::ArrayLit(_) => Err(CompileError::new(
+                "array literals are only allowed as tensor initializers (`let t: tensor<f32, [3]> = [...]`)",
+                span,
+            )),
+        }
+    }
+
+    /// Checks `name[idx...]` against the tensor's static shape and returns the element type.
+    pub(super) fn index(&mut self, name: &str, ty: Type, idx: &mut [Expr], span: Span) -> Result<Type> {
+        let Type::Tensor(t) = ty else {
+            return Err(CompileError::new(format!("`{name}` has type `{ty}` and cannot be indexed"), span));
+        };
+        if idx.len() != t.dims().len() {
+            return Err(CompileError::new(
+                format!("`{name}` has rank {} but {} indices were given", t.dims().len(), idx.len()),
+                span,
+            ));
+        }
+        for (i, (e, &dim)) in idx.iter_mut().zip(t.dims()).enumerate() {
+            let ity = self.expr(e, None)?;
+            if !ity.is_int() {
+                return Err(CompileError::new(format!("tensor index must be an integer, found `{ity}`"), e.span));
+            }
+            // Indices are unchecked at runtime (zero overhead); constants are checked here.
+            let constant = match &e.kind {
+                ExprKind::Int(v) => Some(*v),
+                ExprKind::Unary(UnOp::Neg, inner) if matches!(inner.kind, ExprKind::Int(v) if v > 0) => {
+                    Some(u64::MAX)
+                }
+                _ => None,
+            };
+            if let Some(v) = constant.filter(|v| *v >= dim) {
+                let shown = if v == u64::MAX { "negative".to_string() } else { v.to_string() };
+                return Err(CompileError::new(
+                    format!("index {shown} is out of bounds for dimension {i} of `{name}` (size {dim})"),
+                    e.span,
+                ));
+            }
+        }
+        Ok(t.elem())
+    }
+
+    fn call(&mut self, name: &str, args: &mut [Expr], expected: Option<Type>, span: Span) -> Result<Type> {
+        let Some(kind) = builtin(name) else {
+            return Err(CompileError::new(format!("unknown function `{name}`"), span));
+        };
+        let arity = match kind {
+            Builtin::Now | Builtin::Threads => 0,
+            Builtin::Float1 | Builtin::Num1 => 1,
+            Builtin::Num2 => 2,
+        };
+        if args.len() != arity {
+            return Err(CompileError::new(
+                format!("`{name}` expects {arity} argument(s), found {}", args.len()),
+                span,
+            ));
+        }
+        match kind {
+            Builtin::Now => Ok(Type::F64),
+            Builtin::Threads => Ok(Type::I64),
+            Builtin::Float1 => {
+                let hint = expected.filter(|t| t.is_float()).or(Some(Type::F64));
+                let ty = self.expr(&mut args[0], hint)?;
+                if !ty.is_float() {
+                    return Err(CompileError::new(
+                        format!("`{name}` expects a float (`f32`/`f64`), found `{ty}`"),
+                        args[0].span,
+                    ));
+                }
+                Ok(ty)
+            }
+            Builtin::Num1 | Builtin::Num2 => {
+                let ty = if let [a, b] = args {
+                    self.unify_operands(a, b, expected)?
+                } else {
+                    self.expr(&mut args[0], expected)?
+                };
+                if !ty.is_numeric() {
+                    return Err(CompileError::new(format!("`{name}` expects numbers, found `{ty}`"), span));
+                }
+                Ok(ty)
             }
         }
     }
 
     /// Checks both operands of a binary operator and requires them to have the same type.
     /// A literal-only side adopts the type of the other side.
-    fn unify_operands(&mut self, lhs: &mut Expr, rhs: &mut Expr, hint: Option<Type>) -> Result<Type> {
+    pub(super) fn unify_operands(&mut self, lhs: &mut Expr, rhs: &mut Expr, hint: Option<Type>) -> Result<Type> {
         let hint = match hint {
             None if is_untyped(lhs) && is_untyped(rhs) => {
                 Some(if has_float(lhs) || has_float(rhs) { Type::F64 } else { Type::I64 })
@@ -180,7 +235,7 @@ impl Sema {
 }
 
 /// True if the expression is built only from numeric literals (its type is still flexible).
-fn is_untyped(e: &Expr) -> bool {
+pub fn is_untyped(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) => true,
         ExprKind::Unary(UnOp::Neg, inner) => is_untyped(inner),
@@ -222,7 +277,7 @@ fn int_literal(value: u64, negated: bool, expected: Option<Type>, span: Span) ->
     Ok(ty)
 }
 
-fn check_arith(op: BinOp, ty: Type, span: Span) -> Result<()> {
+pub fn check_arith(op: BinOp, ty: Type, span: Span) -> Result<()> {
     if ty.is_numeric() {
         Ok(())
     } else {
@@ -230,54 +285,10 @@ fn check_arith(op: BinOp, ty: Type, span: Span) -> Result<()> {
     }
 }
 
-fn expect_type(expected: Type, actual: Type, span: Span) -> Result<()> {
+pub fn expect_type(expected: Type, actual: Type, span: Span) -> Result<()> {
     if expected == actual {
         Ok(())
     } else {
         Err(CompileError::new(format!("type mismatch: expected `{expected}`, found `{actual}`"), span))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{lexer::Lexer, parser::Parser};
-
-    fn check(src: &str) -> Result<Program> {
-        let mut prog = Parser::new(Lexer::new(src).tokenize()?).parse_program()?;
-        check_program(&mut prog)?;
-        Ok(prog)
-    }
-
-    #[test]
-    fn literals_adapt_to_context() {
-        let prog = check("let a: f32 = 1 + 2.5; let b: u8 = 255; let c: i8 = -128;").unwrap();
-        let Stmt::Decl { ty, .. } = &prog.stmts[0] else { panic!() };
-        assert_eq!(*ty, Some(Type::F32));
-    }
-
-    #[test]
-    fn rejects_implicit_conversion() {
-        let err = check("let a = 1; let b = 2.0; let c = a + b;").unwrap_err();
-        assert!(err.message.contains("mismatched"), "{}", err.message);
-        assert!(check("let a = 1; let b = 2.0; let c = a as f64 + b;").is_ok());
-    }
-
-    #[test]
-    fn rejects_overflowing_literal() {
-        assert!(check("let b: u8 = 256;").is_err());
-        assert!(check("let b: i8 = -129;").is_err());
-    }
-
-    #[test]
-    fn enforces_mutability() {
-        assert!(check("let a = 1; a = 2;").is_err());
-        assert!(check("var a = 1; a += 2;").is_ok());
-    }
-
-    #[test]
-    fn rejects_undeclared_and_redeclared() {
-        assert!(check("print(x);").is_err());
-        assert!(check("let x = 1; let x = 2;").is_err());
     }
 }

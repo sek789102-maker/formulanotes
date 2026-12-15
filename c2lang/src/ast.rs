@@ -1,86 +1,7 @@
 //! Abstract syntax tree for C// programs.
 
 use crate::token::Span;
-use std::fmt;
-
-/// All primitive types of C// v0.1. Every type maps 1:1 onto a native machine type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Type {
-    I8,
-    I16,
-    I32,
-    I64,
-    U8,
-    U16,
-    U32,
-    U64,
-    F32,
-    F64,
-    Bool,
-    Str,
-}
-
-impl Type {
-    pub fn from_name(name: &str) -> Option<Type> {
-        Some(match name {
-            "i8" => Type::I8,
-            "i16" => Type::I16,
-            "i32" => Type::I32,
-            "i64" => Type::I64,
-            "u8" => Type::U8,
-            "u16" => Type::U16,
-            "u32" => Type::U32,
-            "u64" => Type::U64,
-            "f32" => Type::F32,
-            "f64" => Type::F64,
-            "bool" => Type::Bool,
-            "str" => Type::Str,
-            _ => return None,
-        })
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Type::I8 => "i8",
-            Type::I16 => "i16",
-            Type::I32 => "i32",
-            Type::I64 => "i64",
-            Type::U8 => "u8",
-            Type::U16 => "u16",
-            Type::U32 => "u32",
-            Type::U64 => "u64",
-            Type::F32 => "f32",
-            Type::F64 => "f64",
-            Type::Bool => "bool",
-            Type::Str => "str",
-        }
-    }
-
-    pub fn is_int(self) -> bool {
-        matches!(
-            self,
-            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64
-        )
-    }
-
-    pub fn is_signed(self) -> bool {
-        matches!(self, Type::I8 | Type::I16 | Type::I32 | Type::I64)
-    }
-
-    pub fn is_float(self) -> bool {
-        matches!(self, Type::F32 | Type::F64)
-    }
-
-    pub fn is_numeric(self) -> bool {
-        self.is_int() || self.is_float()
-    }
-}
-
-impl fmt::Display for Type {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
+pub use crate::types::{TensorType, Type};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
@@ -143,6 +64,12 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cast(Box<Expr>, Type),
+    /// `t[i, j]` — element of a tensor variable.
+    Index(String, Vec<Expr>),
+    /// `name(args)` — a builtin function call (`now`, `sqrt`, `threads`, ...).
+    Call(String, Vec<Expr>),
+    /// `[a, b, c]` — flat, row-major tensor initializer.
+    ArrayLit(Vec<Expr>),
 }
 
 /// An expression. `ty` is `None` after parsing and filled in by semantic analysis.
@@ -164,14 +91,64 @@ impl Expr {
     }
 }
 
+/// The left-hand side of an assignment.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Place {
+    Var(String),
+    Index(String, Vec<Expr>),
+}
+
+impl Place {
+    pub fn name(&self) -> &str {
+        match self {
+            Place::Var(n) | Place::Index(n, _) => n,
+        }
+    }
+}
+
+/// How a `for` loop is executed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopMode {
+    /// `for` — ordinary sequential loop.
+    Seq,
+    /// `parallel for` — iterations are distributed over all CPU cores.
+    Parallel,
+    /// `simd for` — single thread, iterations are vectorized (SIMD lanes).
+    Simd,
+}
+
+/// `reduce(+: sum)` — a variable combined across iterations/threads with `op`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reduction {
+    pub op: BinOp,
+    pub name: String,
+    pub span: Span,
+}
+
+/// `[parallel|simd] for var in start..end [reduce(op: x, ...)] { body }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForLoop {
+    pub mode: LoopMode,
+    pub var: String,
+    /// Type of the induction variable, filled in by sema.
+    pub var_ty: Option<Type>,
+    pub start: Expr,
+    pub end: Expr,
+    pub reduce: Vec<Reduction>,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     /// `let x: T = e;` (immutable) or `var x: T = e;` (mutable).
-    Decl { name: String, mutable: bool, ty: Option<Type>, init: Expr, span: Span },
-    /// `x = e;` or compound `x op= e;` (stored desugared as op = Some(..)).
-    Assign { name: String, op: Option<BinOp>, value: Expr, span: Span },
+    /// `init` may be omitted only for tensors, which are then zero-filled.
+    Decl { name: String, mutable: bool, ty: Option<Type>, init: Option<Expr>, span: Span },
+    /// `place = e;` or compound `place op= e;` (op = Some(..)).
+    Assign { target: Place, op: Option<BinOp>, value: Expr, span: Span },
     /// `print(a, b, ...);` — space separated, newline terminated.
     Print { args: Vec<Expr>, span: Span },
+    For(Box<ForLoop>),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

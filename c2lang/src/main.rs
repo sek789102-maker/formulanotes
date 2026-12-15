@@ -9,6 +9,7 @@ mod parser;
 mod runtime;
 mod sema;
 mod token;
+mod types;
 
 use driver::BuildOptions;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ OPTIONS:
     --cxx <compiler> Use a specific C++ compiler (default: $CXX, clang++, g++)
     --portable       Do not tune for the host CPU (omit -march=native)
     --keep-cpp       Keep the generated .cpp next to the executable
+    --no-openmp      Use the built-in std::thread runtime for `parallel for`
+                     (default: OpenMP when the C++ compiler supports it)
     -h, --help       Show this help
     -V, --version    Show the compiler version
 ";
@@ -50,6 +53,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
             "--cxx" => opts.cxx = Some(iter.next().ok_or("`--cxx` needs a compiler")?.clone()),
             "--portable" => opts.portable = true,
             "--keep-cpp" => opts.keep_cpp = true,
+            "--no-openmp" => opts.no_openmp = true,
             flag if flag.starts_with('-') => return Err(format!("unknown option `{flag}`")),
             path if input.is_none() => input = Some(PathBuf::from(path)),
             extra => return Err(format!("unexpected argument `{extra}`")),
@@ -102,8 +106,11 @@ fn report(msg: &str) -> i32 {
 fn cmd_build(cli: &Cli) -> i32 {
     let output = cli.output.clone().unwrap_or_else(|| cli.input.with_extension(""));
     match driver::build_file(&cli.input, &output, &cli.opts) {
-        Ok(()) => {
-            println!("c2c: built {}", output.display());
+        Ok(backend) => {
+            match backend {
+                driver::ParallelBackend::None => println!("c2c: built {}", output.display()),
+                b => println!("c2c: built {} (parallel backend: {})", output.display(), b.describe()),
+            }
             0
         }
         Err(e) => report(&e),

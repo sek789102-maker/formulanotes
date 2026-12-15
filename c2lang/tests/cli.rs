@@ -1,28 +1,7 @@
 //! End-to-end tests: compile real .c2 programs with the `c2c` binary and run them.
 
-use std::path::PathBuf;
-use std::process::{Command, Output};
-
-fn c2c(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_c2c")).args(args).output().expect("failed to run c2c")
-}
-
-fn scratch(name: &str, source: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("c2c-tests-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(name);
-    std::fs::write(&path, source).unwrap();
-    path
-}
-
-fn run_source(name: &str, source: &str) -> Output {
-    let path = scratch(name, source);
-    c2c(&["run", path.to_str().unwrap()])
-}
-
-fn stdout(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stdout).into_owned()
-}
+mod common;
+use common::*;
 
 #[test]
 fn hello_example_matches_expected_output() {

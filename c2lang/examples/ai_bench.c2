@@ -1,0 +1,122 @@
+// ai_bench.c2 — C// v0.2 AI micro-benchmarks
+// Features: tensor<T, [dims]>, `parallel for` (all CPU cores), `simd for` (vector lanes),
+// `reduce(+: x)` and the `now()` timer.
+//
+// Inputs are small integers (or halves) so every f32 product and partial sum is exact:
+// the sequential and parallel results must therefore match bit-for-bit.
+
+print("=== C// AI benchmark ===");
+print("worker threads:", threads());
+
+// ---------------------------------------------------------------------------
+// 1) Matrix multiply  C = A x B   (512 x 512, f32)
+// ---------------------------------------------------------------------------
+let n = 512;
+var a: tensor<f32, [512, 512]>;      // top-level tensors: static, contiguous, 64B-aligned
+var b: tensor<f32, [512, 512]>;
+var c_seq: tensor<f32, [512, 512]>;
+var c_par: tensor<f32, [512, 512]>;
+
+parallel for i in 0..n {
+    for k in 0..n {
+        a[i, k] = ((i + k) % 4) as f32;
+        b[i, k] = ((i + 2 * k) % 3) as f32;
+    }
+}
+
+// Baseline: one thread, plain loops (i-k-j order).
+let t0 = now();
+for i in 0..n {
+    for k in 0..n {
+        let aik = a[i, k];
+        for j in 0..n {
+            c_seq[i, j] += aik * b[k, j];
+        }
+    }
+}
+let t_seq = now() - t0;
+
+// Rows across all cores, columns across SIMD lanes.
+let t1 = now();
+parallel for i in 0..n {
+    for k in 0..n {
+        let aik = a[i, k];
+        simd for j in 0..n {
+            c_par[i, j] += aik * b[k, j];
+        }
+    }
+}
+let t_par = now() - t1;
+
+var sum_seq = 0.0;
+var sum_par = 0.0;
+for i in 0..n {
+    for j in 0..n {
+        sum_seq += c_seq[i, j] as f64;
+    }
+}
+parallel for i in 0..n reduce(+: sum_par) {
+    simd for j in 0..n reduce(+: sum_par) {
+        sum_par += c_par[i, j] as f64;
+    }
+}
+
+let flops = 2.0 * (n * n * n) as f64;
+print("[matmul 512x512 f32] 1 thread      :", round(t_seq * 1e5) / 100.0, "ms |",
+      round(flops / t_seq / 1e7) / 100.0, "GFLOP/s");
+print("[matmul 512x512 f32] parallel+simd :", round(t_par * 1e5) / 100.0, "ms |",
+      round(flops / t_par / 1e7) / 100.0, "GFLOP/s | speedup", round(t_seq / t_par * 10.0) / 10.0, "x");
+print("matmul checksum:", sum_par, "| match:", sum_seq == sum_par);
+
+// ---------------------------------------------------------------------------
+// 2) Large vectors (4M elements): dot product and fused SAXPY + ReLU
+// ---------------------------------------------------------------------------
+let m = 4194304;
+let block = 4096;
+var x: tensor<f32, [4194304]>;
+var y: tensor<f32, [4194304]>;
+
+parallel for i in 0..m {
+    x[i] = (i % 10) as f32 * 0.5;
+    y[i] = (i % 7) as f32 - 3.0;
+}
+
+var dot_seq = 0.0;
+let t2 = now();
+for i in 0..m {
+    dot_seq += (x[i] * y[i]) as f64;
+}
+let t_dot_seq = now() - t2;
+
+var dot = 0.0;
+let t3 = now();
+parallel for blk in 0..m / block reduce(+: dot) {
+    simd for j in blk * block..(blk + 1) * block reduce(+: dot) {
+        dot += (x[j] * y[j]) as f64;
+    }
+}
+let t_dot = now() - t3;
+
+print("[dot 4M f32]         1 thread      :", round(t_dot_seq * 1e5) / 100.0, "ms");
+print("[dot 4M f32]         parallel+simd :", round(t_dot * 1e5) / 100.0, "ms | speedup",
+      round(t_dot_seq / t_dot * 10.0) / 10.0, "x");
+print("dot result:", dot, "| match:", dot == dot_seq);
+
+// y = relu(2x + y), one fused pass: reads x and y, writes y.
+let t4 = now();
+parallel for blk in 0..m / block {
+    simd for j in blk * block..(blk + 1) * block {
+        y[j] = max(2.0 * x[j] + y[j], 0.0);
+    }
+}
+let t_relu = now() - t4;
+
+var relu_sum = 0.0;
+parallel for i in 0..m reduce(+: relu_sum) {
+    relu_sum += y[i] as f64;
+}
+let gbytes = (m * 12) as f64 / 1e9;
+print("[saxpy+relu 4M f32]  parallel+simd :", round(t_relu * 1e5) / 100.0, "ms |",
+      round(gbytes / t_relu * 100.0) / 100.0, "GB/s");
+print("relu checksum:", relu_sum);
+print("=== done ===");

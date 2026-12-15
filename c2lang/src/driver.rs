@@ -13,6 +13,27 @@ pub struct BuildOptions {
     pub portable: bool,
     /// Keep the generated `.cpp` next to the output binary.
     pub keep_cpp: bool,
+    /// Never link OpenMP; `parallel for` then uses the runtime's `std::thread` fallback.
+    pub no_openmp: bool,
+}
+
+/// How `parallel for` loops were compiled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParallelBackend {
+    /// The program has no `parallel for`.
+    None,
+    OpenMp,
+    StdThread,
+}
+
+impl ParallelBackend {
+    pub fn describe(self) -> &'static str {
+        match self {
+            ParallelBackend::None => "none",
+            ParallelBackend::OpenMp => "OpenMP",
+            ParallelBackend::StdThread => "std::thread",
+        }
+    }
 }
 
 /// Runs the front end and code generator. On failure returns a rendered diagnostic.
@@ -54,8 +75,12 @@ pub fn cxx_flags(portable: bool) -> Vec<&'static str> {
         "-fno-exceptions",
         "-fno-rtti",
         "-fno-plt",
+        "-pthread",
+        // Honour `#pragma omp simd` even without an OpenMP runtime.
+        "-fopenmp-simd",
         "-Wall",
         "-Wno-unused-variable",
+        "-Wno-unknown-pragmas",
     ];
     if !portable {
         flags.push("-march=native");
@@ -63,8 +88,28 @@ pub fn cxx_flags(portable: bool) -> Vec<&'static str> {
     flags
 }
 
+/// True if `cxx` can compile and link an OpenMP program.
+pub fn supports_openmp(cxx: &str) -> bool {
+    let src = temp_path(Path::new("omp-probe"), "cpp");
+    let exe = temp_path(Path::new("omp-probe"), "bin");
+    let probe = "int main() { int s = 0;\n#pragma omp parallel for reduction(+:s)\n\
+                 for (int i = 0; i < 4; ++i) s += i;\nreturn s == 6 ? 0 : 1; }\n";
+    let ok = std::fs::write(&src, probe).is_ok()
+        && Command::new(cxx)
+            .args(["-fopenmp", "-x", "c++"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&exe);
+    ok
+}
+
 /// Compiles a `.c2` file all the way to a native executable at `output`.
-pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<(), String> {
+pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<ParallelBackend, String> {
     let source = std::fs::read_to_string(input)
         .map_err(|e| format!("error: cannot read `{}`: {e}", input.display()))?;
     let file_name = input.display().to_string();
@@ -75,12 +120,17 @@ pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()
     } else {
         temp_path(output, "cpp")
     };
+    let uses_parallel = cpp.contains("#pragma omp parallel");
     std::fs::write(&cpp_path, cpp)
         .map_err(|e| format!("error: cannot write `{}`: {e}", cpp_path.display()))?;
 
-    let cxx = find_cxx(opts.cxx.as_deref())?;
-    let result = Command::new(&cxx)
-        .args(cxx_flags(opts.portable))
+    let (cxx, backend) = choose_backend(opts, uses_parallel)?;
+    let mut cmd = Command::new(&cxx);
+    cmd.args(cxx_flags(opts.portable));
+    if backend == ParallelBackend::OpenMp {
+        cmd.arg("-fopenmp");
+    }
+    let result = cmd
         .arg(&cpp_path)
         .arg("-o")
         .arg(output)
@@ -95,7 +145,26 @@ pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()
             String::from_utf8_lossy(&out.stderr)
         ));
     }
-    Ok(())
+    Ok(backend)
+}
+
+/// Picks the C++ compiler and parallel backend. With no explicit compiler (`--cxx` or
+/// `$CXX`), a program using `parallel for` prefers the first candidate that has OpenMP.
+fn choose_backend(opts: &BuildOptions, uses_parallel: bool) -> Result<(String, ParallelBackend), String> {
+    let explicit = opts.cxx.clone().or_else(|| std::env::var("CXX").ok().filter(|c| !c.trim().is_empty()));
+    if !uses_parallel {
+        return Ok((find_cxx(explicit.as_deref())?, ParallelBackend::None));
+    }
+    if !opts.no_openmp {
+        let candidates = match &explicit {
+            Some(cxx) => vec![cxx.clone()],
+            None => vec!["clang++".to_string(), "g++".to_string()],
+        };
+        if let Some(cxx) = candidates.into_iter().find(|c| supports_openmp(c)) {
+            return Ok((cxx, ParallelBackend::OpenMp));
+        }
+    }
+    Ok((find_cxx(explicit.as_deref())?, ParallelBackend::StdThread))
 }
 
 /// A unique scratch path in the system temp directory.

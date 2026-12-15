@@ -171,6 +171,8 @@ impl Lexer {
             "let" => TokenKind::Let,
             "var" => TokenKind::Var,
             "as" => TokenKind::As,
+            "for" => TokenKind::For,
+            "in" => TokenKind::In,
             "true" => TokenKind::True,
             "false" => TokenKind::False,
             _ => TokenKind::Ident(word),
@@ -209,6 +211,11 @@ impl Lexer {
         let kind = match c {
             '(' => TokenKind::LParen,
             ')' => TokenKind::RParen,
+            '[' => TokenKind::LBracket,
+            ']' => TokenKind::RBracket,
+            '{' => TokenKind::LBrace,
+            '}' => TokenKind::RBrace,
+            '.' if self.eat('.') => TokenKind::DotDot,
             ',' => TokenKind::Comma,
             ';' => TokenKind::Semi,
             ':' => TokenKind::Colon,
@@ -271,6 +278,28 @@ mod tests {
         assert_eq!(
             kinds("\"a\\n\" 0xFF"),
             vec![TokenKind::Str("a\n".into()), TokenKind::Int(255), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn lexes_ranges_and_brackets() {
+        assert_eq!(
+            kinds("for i in 0..n { t[i] }"),
+            vec![
+                TokenKind::For,
+                TokenKind::Ident("i".into()),
+                TokenKind::In,
+                TokenKind::Int(0),
+                TokenKind::DotDot,
+                TokenKind::Ident("n".into()),
+                TokenKind::LBrace,
+                TokenKind::Ident("t".into()),
+                TokenKind::LBracket,
+                TokenKind::Ident("i".into()),
+                TokenKind::RBracket,
+                TokenKind::RBrace,
+                TokenKind::Eof,
+            ]
         );
     }
 

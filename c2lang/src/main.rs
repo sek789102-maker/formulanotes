@@ -4,10 +4,12 @@ mod ast;
 mod codegen;
 mod diagnostics;
 mod driver;
+mod ir;
 mod lexer;
 mod parser;
 mod runtime;
 mod sema;
+mod source;
 mod token;
 mod types;
 
@@ -21,39 +23,55 @@ c2c — the C// (C-Slash-Slash) compiler
 USAGE:
     c2c build <file.c2> [-o <output>] [options]   Compile to a native executable
     c2c run   <file.c2> [options]                 Compile and run immediately
-    c2c emit  <file.c2>                           Print the generated C++20 code
+    c2c emit  <file.c2> [options]                 Print the generated C++20 (or CUDA) code
 
 OPTIONS:
-    -o <path>        Output executable (default: input name without extension)
-    --cxx <compiler> Use a specific C++ compiler (default: $CXX, clang++, g++)
-    --portable       Do not tune for the host CPU (omit -march=native)
-    --keep-cpp       Keep the generated .cpp next to the executable
-    --no-openmp      Use the built-in std::thread runtime for `parallel for`
-                     (default: OpenMP when the C++ compiler supports it)
-    -h, --help       Show this help
-    -V, --version    Show the compiler version
+    -o <path>          Output executable (default: input name without extension)
+    --debug            Bounds-check every tensor index (reports .c2 lines), -O1 -g
+    --openmp           Run `parallel for` with OpenMP instead of the built-in thread pool
+    --target cuda      Emit CUDA C++ (`@kernel` → __global__) and build with nvcc
+    --ir               (emit) Print the fused kernel plan of every tensor expression
+    --no-line          (emit) Omit #line directives
+    -l <lib>           Link a library (for extern \"C\" functions)
+    --cxx <compiler>   Use a specific C++ compiler (default: $CXX, clang++, g++)
+    --portable         Do not tune for the host CPU (omit -march=native)
+    --keep-cpp         Keep the generated .cpp next to the executable
+    -h, --help         Show this help
+    -V, --version      Show the compiler version
 ";
 
 struct Cli {
     command: String,
     input: PathBuf,
     output: Option<PathBuf>,
+    ir: bool,
     opts: BuildOptions,
 }
 
 fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut iter = args.iter();
     let command = iter.next().ok_or("missing command")?.clone();
-    let mut input = None;
-    let mut output = None;
+    let (mut input, mut output, mut ir) = (None, None, false);
     let mut opts = BuildOptions::default();
+    opts.codegen.line_directives = true;
     while let Some(arg) = iter.next() {
+        let mut value = |what: &str| iter.next().cloned().ok_or(format!("`{arg}` needs {what}"));
         match arg.as_str() {
-            "-o" => output = Some(PathBuf::from(iter.next().ok_or("`-o` needs a path")?)),
-            "--cxx" => opts.cxx = Some(iter.next().ok_or("`--cxx` needs a compiler")?.clone()),
+            "-o" => output = Some(PathBuf::from(value("a path")?)),
+            "--cxx" => opts.cxx = Some(value("a compiler")?),
+            "-l" => opts.libs.push(value("a library name")?),
+            "--target" => match value("a target")?.as_str() {
+                "cuda" => opts.codegen.cuda = true,
+                "cpu" => opts.codegen.cuda = false,
+                t => return Err(format!("unknown target `{t}` (expected `cpu` or `cuda`)")),
+            },
+            "--debug" => opts.codegen.debug = true,
+            "--openmp" => opts.openmp = true,
+            "--ir" => ir = true,
+            "--no-line" => opts.codegen.line_directives = false,
             "--portable" => opts.portable = true,
             "--keep-cpp" => opts.keep_cpp = true,
-            "--no-openmp" => opts.no_openmp = true,
+            lib if lib.starts_with("-l") && lib.len() > 2 => opts.libs.push(lib[2..].to_string()),
             flag if flag.starts_with('-') => return Err(format!("unknown option `{flag}`")),
             path if input.is_none() => input = Some(PathBuf::from(path)),
             extra => return Err(format!("unexpected argument `{extra}`")),
@@ -63,7 +81,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     if input.extension().and_then(|e| e.to_str()) != Some("c2") {
         return Err(format!("`{}` is not a .c2 file", input.display()));
     }
-    Ok(Cli { command, input, output, opts })
+    Ok(Cli { command, input, output, ir, opts })
 }
 
 fn main() {
@@ -107,10 +125,7 @@ fn cmd_build(cli: &Cli) -> i32 {
     let output = cli.output.clone().unwrap_or_else(|| cli.input.with_extension(""));
     match driver::build_file(&cli.input, &output, &cli.opts) {
         Ok(backend) => {
-            match backend {
-                driver::ParallelBackend::None => println!("c2c: built {}", output.display()),
-                b => println!("c2c: built {} (parallel backend: {})", output.display(), b.describe()),
-            }
+            println!("c2c: built {} (parallel backend: {backend})", output.display());
             0
         }
         Err(e) => report(&e),
@@ -133,14 +148,14 @@ fn cmd_run(cli: &Cli) -> i32 {
 }
 
 fn cmd_emit(cli: &Cli) -> i32 {
-    let file_name = cli.input.display().to_string();
-    let source = match std::fs::read_to_string(&cli.input) {
-        Ok(s) => s,
-        Err(e) => return report(&format!("error: cannot read `{file_name}`: {e}")),
+    let result = if cli.ir {
+        driver::describe_ir(&cli.input)
+    } else {
+        driver::compile_to_cpp(&cli.input, &cli.opts.codegen)
     };
-    match driver::compile_to_cpp(&source, &file_name) {
-        Ok(cpp) => {
-            print!("{cpp}");
+    match result {
+        Ok(text) => {
+            print!("{text}");
             0
         }
         Err(e) => report(&e),

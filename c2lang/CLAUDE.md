@@ -6,101 +6,136 @@ with or faster than C++ and CUDA. Every design decision is judged first by its r
 
 ## Non-negotiable rules
 
-1. **Compiler language: Rust.** The compiler binary is called `c2c`.
+1. **Compiler language: Rust.** The compiler binary is called `c2c`. No external crates.
 2. **No file may exceed 400 lines.** This applies to every source file (Rust, tests,
    examples). When a file approaches the limit, split it into a sub-module.
    Check with: `find src tests examples -type f | xargs wc -l | sort -n`.
 3. **Clear module boundaries.** Each compiler stage lives in its own module and only
-   talks to neighbours through the data types in `token.rs` / `ast.rs` / `types.rs`.
+   talks to neighbours through the data types in `token.rs` / `ast.rs` / `types.rs` /
+   `ir/`.
 4. **Zero-overhead generated code.** The emitted C++ must never introduce costs the
-   programmer did not write: no garbage collector, no reference counting, no hidden heap
-   allocation, no RTTI, no exceptions, no virtual dispatch, no iostreams.
+   programmer did not write: no garbage collector, no reference counting, no RTTI, no
+   exceptions, no virtual dispatch, no iostreams. Heap memory exists only where the
+   program asks for it (dynamic tensors, device buffers) and is owned (RAII).
 5. **Static typing only.** Every expression has a type known at compile time. No implicit
    numeric conversions between variables; use explicit `as` casts. Untyped numeric
    literals adapt to the type their context expects.
 6. Errors are reported with `file:line:col`, the source line and a caret — never panic on
-   bad user input.
+   bad user input. Generated C++ carries `#line` directives back to the `.c2` source.
 7. Every language feature ships with an example in `examples/` and a test in `tests/`.
 8. **Parallel code must be race-free by construction.** Sema rejects writes to shared
-   scalars inside `parallel for` / `simd for` unless they are declared in `reduce(...)`.
-   Both parallel backends (OpenMP and the `std::thread` fallback) must give identical
-   results; `tests/parallel.rs` runs every program under both.
+   scalars inside `parallel for` / `simd for` unless they are declared in `reduce(...)`
+   (atomics are exempt). All parallel backends must give identical results.
+9. `cargo test` and `cargo clippy --all-targets` must be clean before every commit.
 
-## Architecture (high-performance transpiler, v0.2)
+## Architecture (v0.3)
 
 ```
- .c2 source ─► Lexer ─► Parser ─► AST ─► Sema (type check) ─► Codegen ─► C++20
-                                                                           │
-                                       g++ / clang++  -O3 -march=native ◄──┘
-                                                 │
-                                           native binary
+ main.c2 + imports ─► Lexer ─► Parser ─► AST ─► Sema ─► typed AST
+                       (driver: module loader, source map)        │
+                                                                   ├─ scalar code ─────────┐
+                                                                   └─ tensor expressions   │
+                                                                       ─► C// IR (graph)    │
+                                                                       ─► fusion pass       │
+                                                                       ─► kernels ──────────┤
+                                                                                            ▼
+                                            Codegen ─► C++20 (CPU)  or  CUDA C++ (.cu, --target cuda)
+                                                │
+                     g++ / clang++ -O3 -march=native  (or nvcc)  ─► native binary
 ```
 
-| Module               | Responsibility                                                 |
-|----------------------|----------------------------------------------------------------|
-| `src/main.rs`        | CLI (`c2c build / run / emit`) and argument parsing            |
-| `src/token.rs`       | Token kinds and source spans                                   |
-| `src/lexer.rs`       | Source text → tokens                                           |
-| `src/types.rs`       | `Type` enum: scalars + `TensorType` (shape stored inline, Copy) |
-| `src/ast.rs`         | AST nodes: expressions, places, statements, `ForLoop`         |
-| `src/parser/`        | `mod.rs` statements & types, `expr.rs` precedence climbing    |
-| `src/sema/`          | `mod.rs` scopes, decls, loops, race checks; `expr.rs` typing   |
-| `src/codegen/`       | `mod.rs` stmts/decls/print, `expr.rs` exprs, `loops.rs` loops  |
-| `src/runtime.rs`     | Header-only C++ runtime prelude embedded in generated code     |
-| `src/driver.rs`      | Pipeline, host C++ compiler choice, OpenMP detection           |
-| `src/diagnostics.rs` | Compiler error type and pretty printing                        |
+| Module             | Responsibility                                                        |
+|--------------------|-----------------------------------------------------------------------|
+| `src/main.rs`      | CLI (`build / run / emit`, flags)                                     |
+| `src/driver.rs`    | Module loading (`import`), pipeline, host compiler & backend choice    |
+| `src/source.rs`    | Source map: file table used by spans, diagnostics and `#line`          |
+| `src/token.rs`     | Tokens and spans (`file:line:col`)                                     |
+| `src/lexer/`       | Source text → tokens                                                  |
+| `src/types.rs`     | Interned, `Copy` type handles (`Type`) and `Kind` (scalars, tensors, pointers, vec, atomic, device, struct) |
+| `src/ast.rs`       | Syntax tree: items (fn, struct, extern, const, import), statements, expressions, syntactic `TypeExpr` |
+| `src/parser/`      | Tokens → AST (recursive descent, precedence climbing)                  |
+| `src/sema/`        | Name/type resolution, type checking, ownership (moves), mutability, race checks, return analysis |
+| `src/ir/`          | Tensor-expression IR: lowering from typed AST, kernel fusion          |
+| `src/codegen/`     | Typed AST + fused kernels → C++20 / CUDA source                        |
+| `src/runtime/`     | Header-only C++ runtime embedded in the output (print, f16/bf16, thread pool, tensors, GEMM micro-kernel, NN ops, GPU emulation) |
+| `src/diagnostics.rs` | Error type and rendering                                             |
 
-## Language (v0.2)
-```
-let x: i64 = 1;  var y = 2.5;                      // immutable / mutable, inferred types
-var m: tensor<f32, [512, 512]>;                    // zero-filled, contiguous, row-major
-let v: tensor<i32, [3]> = [1, 2, 3];               // flat row-major literal
-m[i, j] += v[0] as f32;                            // unchecked indexing (constants checked)
-for i in 0..n { ... }                              // sequential, end exclusive
-simd for j in 0..n reduce(+: s) { ... }            // vectorized, one thread
-parallel for i in 0..n reduce(+: s, *: p) { ... }  // all cores
-print("t =", now(), threads(), sqrt(x), max(a, b));
-```
-Builtins: `now threads sqrt exp log tanh sin cos round floor ceil abs min max`.
-Nesting: `simd for` may sit inside `parallel for`; no other parallel/SIMD nesting.
-Tensors: numeric elements, rank 1..=4, static shape. Top-level tensors get static
-storage (no stack limit, no heap); block-local tensors live on the stack (≤ 256 KiB).
+### Language surface (v0.3)
+- **Items:** `fn`, `inline fn`, `@kernel fn`, `struct`, `const`, `import "file.c2";`,
+  `extern "C" fn name(...) -> T;`. Top-level statements of the main file form `main`.
+- **Statements:** `let`/`var`, assignment (`= += -= *= /= %= &= |= ^= <<= >>=`),
+  `if / else if / else`, `while`, `for` / `simd for` / `parallel for` (+ `reduce`),
+  `break`, `continue`, `return`, `launch k[grid, block](args);`, calls, `print`.
+- **Types:** `i8..i64 u8..u64 f16 bf16 f32 f64 bool str`, `tensor<T, [d, ?, N]>`,
+  `*T`, `*volatile T`, `&T` / `&mut T` (parameters), `vec<T, N>`, `atomic<T>`,
+  `device<T>`, structs. `int8` is an alias of `i8`.
+- **Tensors:** fully static shapes are inline storage (`static` at top level); any `?`
+  dimension makes a heap tensor (owned, move-only, freed by RAII). Slices `x[a..b, :]`
+  and `transpose(x)` are zero-copy views. Tensor expressions: `@`, broadcasting
+  `+ - * /`, `relu gelu exp tanh sqrt sigmoid softmax layernorm sum transpose`, `as` casts.
 
-### Codegen principles
-- C// `i8..i64 / u8..u64 / f32 / f64 / bool` map 1:1 to `<cstdint>` / native C++ types.
-- `let` → `const` local (lets the optimizer constant-fold); `var` → mutable local.
-- `print(...)` is lowered at compile time to type-specialised writes (`std::to_chars` +
-  `fwrite`, no format-string parsing, no runtime type dispatch). Adjacent constant text is
-  merged into one write. Floats print as shortest round-trip (`3.0`, `0.1`).
-- Integer types narrower than `int` are truncated back after arithmetic so `i8/u8/i16/u16`
-  wrap at their declared width despite C++ integer promotion.
-- Signed overflow and division by zero follow C++ semantics (undefined) — this is a
-  deliberate performance trade-off, as in C/C++.
-- `tensor<T, [d...]>` → `c2rt::Tensor<T, N>`: `alignas(64) T data[N]`, nothing else.
-  `t[i, j]` → `t.data[i * stride0 + j]` with strides as compile-time constants.
-- `simd for` → `#pragma omp simd [reduction]` (only needs `-fopenmp-simd`, always on).
-- `parallel for` → both `#pragma omp parallel for schedule(static) [reduction]` (under
-  `#if defined(_OPENMP)`) and a `c2rt::parallel_chunks` std::thread fallback with
-  per-chunk partials combined in order (deterministic).
-- Host compiler: `--cxx`, else `$CXX`, else `clang++`, else `g++`, invoked with
-  `-std=c++20 -O3 -march=native -fno-exceptions -fno-rtti -pthread -fopenmp-simd`.
-  If the program has a `parallel for` and no compiler was chosen explicitly, the first
-  candidate that can link OpenMP is used (`-fopenmp`); otherwise the fallback.
-  `--no-openmp` forces the fallback. Thread count: `$OMP_NUM_THREADS` or all hardware threads.
+### Codegen & runtime principles
+- Scalars map 1:1 to native types; `f16` → `_Float16`, `bf16` → `__bf16`.
+- Names: variables `v_`, fields `m_`, functions `f_`, structs `s_`, temporaries `c2_`.
+- Ownership: heap tensors / device buffers are C++ move-only RAII types; sema rejects
+  use-after-move and moves out of loops. Views are non-owning (no lifetime checking yet).
+- `extern "C"` functions are bound by symbol name with `__asm__` labels, so their C//
+  signatures can never conflict with C++ headers.
+- **IR & fusion:** every tensor expression is lowered to a graph; the fusion pass anchors
+  at most one matmul per kernel and folds all surrounding elementwise ops (bias add,
+  activation, casts, broadcasting) into its epilogue, so `relu(x @ w + b)` is one pass
+  over the output. Pure elementwise trees become one loop nest. Row ops (softmax,
+  layernorm, sum) are kernel boundaries.
+- **GEMM:** packed, register-blocked micro-kernel on GCC/Clang vector extensions (16-lane
+  f32 on AVX-512), f16/bf16/i8 inputs converted while packing, f32/i32 accumulation,
+  fused epilogue at store time, parallel over output tiles.
+- **Threads:** a persistent thread pool (workers park on a condition variable after a
+  short spin) runs `parallel for`, GEMM, NN ops and emulated GPU launches. `--openmp`
+  switches `parallel for` to OpenMP when the compiler supports it.
+- **GPU:** `@kernel fn` + `launch` + `device<T>` (`device_alloc`, `to_device`,
+  `to_host`). Default target emulates the grid on the CPU thread pool; `--target cuda`
+  emits CUDA C++ (`__global__`, `<<<>>>`, `cudaMalloc`/`cudaMemcpy`) for `nvcc`.
+- `--debug`: runtime bounds checks on every tensor index (with `.c2` line numbers),
+  `-O1 -g`. Release: unchecked indexing.
+- Host compiler flags: `-std=c++20 -O3 -march=native -fno-exceptions -fno-rtti -pthread
+  -fopenmp-simd -ffp-contract=fast` (FMA contraction, as nvcc does by default).
+- Signed overflow and division by zero follow C++ semantics (undefined). Arithmetic on
+  `i8/i16/u8/u16/f16/bf16` is cast back to the operand type after every operation.
+
+### Semantics decisions (v0.3)
+- `x = expr` on a tensor writes elements into `x`'s existing storage (with broadcasting);
+  it never re-binds. Hence a moved-from heap tensor cannot be revived by assignment
+  (owning structs and device buffers can). `x op= v` is computed in place.
+- If the right-hand side reads the destination (`x = transpose(x)`, `x = x @ w`), the
+  result goes through a temporary first.
+- In a fused `matmul + elementwise` expression the matmul fixes the output shape; other
+  operands must broadcast into it (checked at compile time for static shapes, at run time
+  otherwise). Dynamic shape mismatches abort with `file:line: runtime error: ...`.
+- Views may not be created from temporaries (`f()[0..2]` is a compile error).
+- `@kernel` functions may use scalars, pointers, `device<T>` indexing, kernel builtins
+  and `extern "C"` calls; no tensors, `print` or nested parallel loops.
+- GELU / sigmoid / softmax use a vectorizable `exp` (relative error ~2e-7);
+  the scalar `exp`, `tanh`, ... builtins call libm.
+
+### Measured (4-core Xeon @ 2.1 GHz, AVX-512, clang++ 18)
+- `a @ b` 1024³ f32: ~230 GFLOP/s (hand-written parallel+simd loops: ~33 GFLOP/s).
+- `examples/transformer_hw_control.c2` (seq 128, d 256, 8 heads, FFN 1024, f32 attention
+  + f16 FFN): ~1.7 ms per block, ~125 GFLOP/s.
+- ThreadSanitizer (g++) is clean on the pool, GEMM, NN ops and the emulated GPU grid.
 
 ## Roadmap
-- v0.1: transpiler to C++20 — variables, arithmetic, print.
-- **v0.2 (current):** `tensor<T, [dims]>`, `for` / `simd for` / `parallel for`,
-  reductions, timing & math builtins, `examples/ai_bench.c2`.
-- Next: functions, `if`/`while`, structs, whole-tensor ops (`matmul`, elementwise),
-  cache-tiled kernels, optional runtime bounds checks (`--debug`).
-- Later: native backend through LLVM IR / MLIR (tensor & GPU dialects), CUDA/PTX and
-  other accelerator targets.
+- v0.1: variables, arithmetic, print. v0.2: static tensors, simd/parallel loops.
+- **v0.3 (current, done):** full core language, pointers/volatile/atomics/FFI/IO,
+  f16/bf16, dynamic tensors & views, tensor IR with fusion, GEMM micro-kernel, thread
+  pool, GPU kernel syntax (CPU emulation + CUDA emission), transformer example.
+- Next: lifetime checking for views, generics, autodiff, LLVM/MLIR native backend,
+  real-GPU CI, tensor-core / AMX kernels.
 
 ## Workflow
-- Build: `cargo build --release`
-- Test: `cargo test` (integration tests compile and run real `.c2` programs)
-- Run an example: `cargo run --release -- run examples/hello.c2` (expected output: `tests/expected/hello.out`)
-- Benchmark: `cargo run --release -- run examples/ai_bench.c2` (checksums are verified
-  in `tests/parallel.rs`; timings vary by machine)
-- Inspect generated C++: `cargo run -- emit examples/hello.c2`
+- Build: `cargo build --release`; test: `cargo test`; lint: `cargo clippy --all-targets`
+- Run: `cargo run --release -- run examples/hello.c2`
+- Examples: `hello`, `lang_tour` (+ `lib/geometry.c2`), `tensor_ops`, `gpu_saxpy`;
+  benchmarks: `ai_bench`, `transformer_hw_control`. Expected outputs: `tests/expected/`.
+- Tests: unit tests next to each module (`lexer/tests.rs`, `parser/tests.rs`,
+  `sema/tests/`, `ir/tests.rs`, `codegen/tests.rs`); end-to-end in `tests/*.rs`.
+- Inspect output: `c2c emit file.c2` (C++), `c2c emit --target cuda`, `c2c emit --ir` (fusion plan)

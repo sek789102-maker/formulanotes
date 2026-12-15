@@ -1,4 +1,4 @@
-// ai_bench.c2 — C// v0.2 AI micro-benchmarks
+// ai_bench.c2 — C// AI micro-benchmarks (hand-written loops vs the built-in GEMM)
 // Features: tensor<T, [dims]>, `parallel for` (all CPU cores), `simd for` (vector lanes),
 // `reduce(+: x)` and the `now()` timer.
 //
@@ -119,4 +119,21 @@ let gbytes = (m * 12) as f64 / 1e9;
 print("[saxpy+relu 4M f32]  parallel+simd :", round(t_relu * 1e5) / 100.0, "ms |",
       round(gbytes / t_relu * 100.0) / 100.0, "GB/s");
 print("relu checksum:", relu_sum);
+
+// ---------------------------------------------------------------------------
+// 3) Built-in `@`: packed, register-blocked GEMM micro-kernel on the thread pool
+// ---------------------------------------------------------------------------
+var c_gemm = a @ b;                            // warm-up (also packs caches)
+let reps = 5;
+let t5 = now();
+for r in 0..reps {
+    c_gemm = a @ b;
+}
+let t_gemm = (now() - t5) / reps as f64;
+var sum_gemm = 0.0;
+parallel for i in 0..n reduce(+: sum_gemm) {
+    for j in 0..n { sum_gemm += c_gemm[i, j] as f64; }
+}
+print("[matmul 512x512 f32] built-in @    :", round(t_gemm * 1e5) / 100.0, "ms |",
+      round(flops / t_gemm / 1e7) / 100.0, "GFLOP/s | match:", sum_gemm == sum_par);
 print("=== done ===");

@@ -1,6 +1,6 @@
 //! End-to-end tests for tensors, `parallel for`, `simd for` and reductions.
-//! Every program is run under both parallel backends (OpenMP and the std::thread
-//! fallback) and with several thread counts; the output must be identical.
+//! Every program is run under both parallel backends (the built-in thread pool and
+//! OpenMP) and with several thread counts; the output must be identical.
 
 mod common;
 use common::*;
@@ -80,9 +80,9 @@ fn parallel_semantics_default_backend() {
 }
 
 #[test]
-fn parallel_semantics_std_thread_fallback() {
-    for threads in [None, Some("1"), Some("3"), Some("7")] {
-        assert_eq!(run_program(&["--no-openmp"], threads), EXPECTED, "threads = {threads:?}");
+fn parallel_semantics_thread_pool_any_thread_count() {
+    for threads in [Some("1"), Some("3"), Some("7")] {
+        assert_eq!(run_program(&[], threads), EXPECTED, "threads = {threads:?}");
     }
 }
 
@@ -94,7 +94,7 @@ fn parallel_semantics_openmp_when_available() {
         return;
     }
     for threads in [None, Some("1"), Some("3")] {
-        assert_eq!(run_program(&["--cxx", "g++"], threads), EXPECTED, "threads = {threads:?}");
+        assert_eq!(run_program(&["--openmp", "--cxx", "g++"], threads), EXPECTED, "threads = {threads:?}");
     }
 }
 
@@ -102,8 +102,8 @@ fn parallel_semantics_openmp_when_available() {
 fn build_reports_parallel_backend() {
     let path = scratch("backend.c2", "var s = 0; parallel for i in 0..4 reduce(+: s) { s += i; } print(s);");
     let exe = path.with_extension("bin");
-    let out = ok(&c2c(&["build", path.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--no-openmp"]));
-    assert!(out.contains("parallel backend: std::thread"), "{out}");
+    let out = ok(&c2c(&["build", path.to_str().unwrap(), "-o", exe.to_str().unwrap()]));
+    assert!(out.contains("parallel backend: thread pool"), "{out}");
     let run = std::process::Command::new(&exe).output().unwrap();
     assert_eq!(stdout(&run), "6\n");
 }
@@ -119,6 +119,7 @@ fn check_bench(extra: &[&str]) {
         "matmul checksum: 201325824.0 | match: true",
         "dot result: -17.0 | match: true",
         "relu checksum: 19473539.0",
+        "built-in @",
         "=== done ===",
     ] {
         assert!(out.contains(line), "missing `{line}` in:\n{out}");
@@ -132,8 +133,8 @@ fn ai_bench_runs_and_verifies_default_backend() {
 }
 
 #[test]
-fn ai_bench_runs_and_verifies_std_thread_fallback() {
-    check_bench(&["--no-openmp"]);
+fn ai_bench_runs_and_verifies_openmp() {
+    check_bench(&["--openmp", "--cxx", "g++"]);
 }
 
 #[test]

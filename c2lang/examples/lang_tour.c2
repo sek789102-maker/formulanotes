@@ -1,0 +1,79 @@
+// lang_tour.c2 — the C// v0.3 core language in one file.
+// Functions, structs, references, control flow, imports, pointers, volatile MMIO,
+// atomics, extern "C" (FFI), half floats and file I/O.
+
+import "lib/geometry.c2";
+
+extern "C" fn strlen(s: str) -> u64;
+extern "C" fn labs(x: i64) -> i64;
+
+// --- functions & recursion -------------------------------------------------
+fn fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn collatz_steps(start: u64) -> i32 {
+    var n = start;
+    var steps: i32 = 0;
+    while n != 1 {
+        if n % 2 == 0 { n = n / 2; } else { n = 3 * n + 1; }
+        steps += 1;
+    }
+    return steps;
+}
+
+print("fib(20) =", fib(20), "| collatz(27) =", collatz_steps(27));
+
+// --- structs, &T and &mut T --------------------------------------------------
+var v = Vec2 { x: 3.0, y: 4.0 };
+print("length =", length(v), "| dot =", dot(v, v));
+scale(v, 0.5);
+print("scaled =", v.x, v.y, "| origin x =", ORIGIN_X);
+
+// --- loops: break / continue -----------------------------------------------
+var odd_sum = 0;
+for i in 0..100 {
+    if i % 2 == 0 { continue; }
+    if i > 20 { break; }
+    odd_sum += i;
+}
+print("odd sum below 20 =", odd_sum);
+
+// --- pointers & volatile memory-mapped registers ----------------------------
+var counter: u32 = 10;
+let p = &counter;
+*p = *p + 5;
+print("through pointer:", counter);
+
+// On real hardware: `let ctrl = 0x4000_0000 as *volatile u32;`
+let regs = mmio_sim(8);
+let CTRL = 0;
+let STATUS = 1;
+regs[CTRL] = 0x1 | (0x3 << 4);       // enable + mode 3
+regs[STATUS] = regs[CTRL] & 0xF0;
+print("ctrl =", regs[CTRL], "| status =", regs[STATUS]);
+
+// --- atomics in a parallel loop ----------------------------------------------
+var hits: atomic<i64> = 0;
+parallel for i in 0..10000 {
+    if i % 3 == 0 { atomic_add(hits, 1); }
+}
+print("multiples of 3:", atomic_load(hits));
+
+// --- FFI -------------------------------------------------------------------
+print("strlen =", strlen("C-Slash-Slash"), "| labs =", labs(-42));
+
+// --- half precision ------------------------------------------------------------
+let h: f16 = 0.1;
+let b: bf16 = 3.0;
+print("f16 0.1 =", h, "| bf16 3 * 3 =", b * b, "| as f32:", (h as f32) * 10.0);
+
+// --- file I/O ------------------------------------------------------------------
+let w: tensor<f32, [2, 3]> = [1, 2, 3, 4, 5, 6];
+var w2: tensor<f32, [2, 3]>;
+let saved = save("/tmp/c2_lang_tour.bin", w);
+let loaded = load("/tmp/c2_lang_tour.bin", w2);
+print("io:", saved, loaded, w2[1, 2]);

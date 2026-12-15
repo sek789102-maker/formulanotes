@@ -1,62 +1,61 @@
-//! Recursive-descent parser. Statements and types live here; expressions in `expr.rs`.
+//! Recursive-descent parser: tokens → `ast::Module`.
 //!
-//! Grammar (v0.2):
-//! ```text
-//! program  := stmt*
-//! stmt     := ("let" | "var") IDENT (":" type)? ("=" expr)? ";"
-//!           | "print" "(" (expr ("," expr)*)? ")" ";"
-//!           | place ("=" | "+=" | "-=" | "*=" | "/=") expr ";"
-//!           | ("parallel" | "simd")? "for" IDENT "in" expr ".." expr reduce? block
-//! place    := IDENT ("[" expr ("," expr)* "]")?
-//! reduce   := "reduce" "(" ("+"|"*") ":" IDENT ("," ("+"|"*") ":" IDENT)* ")"
-//! block    := "{" stmt* "}"
-//! type     := SCALAR | "tensor" "<" SCALAR "," "[" INT ("," INT)* "]" ">"
-//! ```
-//! (`parallel`, `simd`, `reduce` and `tensor` are contextual keywords.)
+//! Layout: this file holds token helpers and top-level items; `types.rs` parses type
+//! expressions, `stmt.rs` statements and `expr.rs` expressions (precedence climbing).
+//! Contextual keywords (`parallel`, `simd`, `reduce`, `launch`, `tensor`, `vec`, `atomic`,
+//! `device`, `volatile`, `mut`, `kernel`) stay usable as identifiers elsewhere.
 
 mod expr;
+mod stmt;
 #[cfg(test)]
 mod tests;
+mod types;
 
-use crate::ast::{BinOp, ForLoop, LoopMode, Place, Program, Reduction, Stmt, TensorType, Type};
-use crate::diagnostics::{CompileError, Result};
-use crate::token::{Span, Token, TokenKind};
+use crate::ast::{ConstDecl, ExternFn, FieldDecl, FnDecl, Module, Param, StructDecl};
+use crate::diagnostics::{err, CompileError, Result};
+use crate::token::{Kw, Span, Sym, Token, TokenKind};
 
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    /// Set while parsing `if`/`while`/`for` headers, where `Name {` starts a block.
+    no_struct_lit: bool,
+}
+
+pub fn parse_module(tokens: Vec<Token>) -> Result<Module> {
+    Parser { tokens, pos: 0, no_struct_lit: false }.module()
 }
 
 impl Parser {
-    pub fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0 }
-    }
-
-    pub fn parse_program(mut self) -> Result<Program> {
-        let mut stmts = Vec::new();
-        while !self.at(&TokenKind::Eof) {
-            stmts.push(self.stmt()?);
-        }
-        Ok(Program { stmts })
-    }
-
     // ---- token helpers -------------------------------------------------
 
     fn peek(&self) -> &Token {
         &self.tokens[self.pos]
     }
 
-    fn peek_kind_at(&self, offset: usize) -> &TokenKind {
+    fn kind_at(&self, offset: usize) -> &TokenKind {
         let idx = (self.pos + offset).min(self.tokens.len() - 1);
         &self.tokens[idx].kind
     }
 
-    fn at(&self, kind: &TokenKind) -> bool {
-        &self.peek().kind == kind
+    fn span(&self) -> Span {
+        self.peek().span
+    }
+
+    fn at(&self, sym: Sym) -> bool {
+        self.peek().kind == TokenKind::Sym(sym)
+    }
+
+    fn at_kw(&self, kw: Kw) -> bool {
+        self.peek().kind == TokenKind::Kw(kw)
     }
 
     fn at_ident(&self, word: &str) -> bool {
         matches!(&self.peek().kind, TokenKind::Ident(n) if n == word)
+    }
+
+    fn sym_at(&self, offset: usize, sym: Sym) -> bool {
+        self.kind_at(offset) == &TokenKind::Sym(sym)
     }
 
     fn advance(&mut self) -> Token {
@@ -67,18 +66,33 @@ impl Parser {
         tok
     }
 
-    fn eat(&mut self, kind: &TokenKind) -> bool {
-        if self.at(kind) {
+    fn eat(&mut self, sym: Sym) -> bool {
+        let hit = self.at(sym);
+        if hit {
             self.advance();
-            true
+        }
+        hit
+    }
+
+    fn eat_kw(&mut self, kw: Kw) -> bool {
+        let hit = self.at_kw(kw);
+        if hit {
+            self.advance();
+        }
+        hit
+    }
+
+    fn expect(&mut self, sym: Sym, what: &str) -> Result<Span> {
+        if self.at(sym) {
+            Ok(self.advance().span)
         } else {
-            false
+            Err(self.unexpected(what))
         }
     }
 
-    fn expect(&mut self, kind: TokenKind, what: &str) -> Result<Token> {
-        if self.at(&kind) {
-            Ok(self.advance())
+    fn expect_kw(&mut self, kw: Kw, what: &str) -> Result<Span> {
+        if self.at_kw(kw) {
+            Ok(self.advance().span)
         } else {
             Err(self.unexpected(what))
         }
@@ -91,176 +105,112 @@ impl Parser {
 
     fn ident(&mut self, what: &str) -> Result<(String, Span)> {
         match self.peek().kind.clone() {
-            TokenKind::Ident(name) => {
-                let span = self.advance().span;
-                Ok((name, span))
+            TokenKind::Ident(name) => Ok((name, self.advance().span)),
+            _ => Err(self.unexpected(what)),
+        }
+    }
+
+    fn string(&mut self, what: &str) -> Result<String> {
+        match self.peek().kind.clone() {
+            TokenKind::Str(s) => {
+                self.advance();
+                Ok(s)
             }
             _ => Err(self.unexpected(what)),
         }
     }
 
-    // ---- types ---------------------------------------------------------
+    // ---- items ---------------------------------------------------------
 
-    fn type_name(&mut self) -> Result<Type> {
-        if self.at_ident("tensor") && self.peek_kind_at(1) == &TokenKind::Lt {
-            return self.tensor_type();
+    fn module(mut self) -> Result<Module> {
+        let mut m = Module::default();
+        while self.peek().kind != TokenKind::Eof {
+            let start = self.span();
+            if self.eat_kw(Kw::Import) {
+                let path = self.string("a file path string after `import`")?;
+                self.expect(Sym::Semi, "`;`")?;
+                m.imports.push((path, start));
+            } else if self.at_kw(Kw::Fn) || self.at_kw(Kw::Inline) {
+                let inline = self.eat_kw(Kw::Inline);
+                m.fns.push(self.fn_decl(inline, false, start)?);
+            } else if self.at(Sym::At) {
+                self.advance();
+                let (attr, span) = self.ident("an attribute name")?;
+                if attr != "kernel" {
+                    return err(format!("unknown attribute `@{attr}` (expected `@kernel`)"), span);
+                }
+                m.fns.push(self.fn_decl(false, true, start)?);
+            } else if self.eat_kw(Kw::Extern) {
+                m.externs.push(self.extern_fn(start)?);
+            } else if self.eat_kw(Kw::Struct) {
+                m.structs.push(self.struct_decl(start)?);
+            } else if self.eat_kw(Kw::Const) {
+                let (name, _) = self.ident("a constant name")?;
+                let ty = if self.eat(Sym::Colon) { Some(self.type_expr()?) } else { None };
+                self.expect(Sym::Assign, "`=`")?;
+                let value = self.expr()?;
+                self.expect(Sym::Semi, "`;`")?;
+                m.consts.push(ConstDecl { name, ty, resolved: None, value, span: start });
+            } else {
+                m.stmts.push(self.stmt()?);
+            }
         }
-        let (name, span) = self.ident("a type name")?;
-        Type::from_name(&name).ok_or_else(|| CompileError::new(format!("unknown type `{name}`"), span))
+        Ok(m)
     }
 
-    fn tensor_type(&mut self) -> Result<Type> {
-        let span = self.advance().span; // `tensor`
-        self.expect(TokenKind::Lt, "`<`")?;
-        let elem_span = self.peek().span;
-        let elem = self.type_name()?;
-        self.expect(TokenKind::Comma, "`,` after the tensor element type")?;
-        self.expect(TokenKind::LBracket, "`[` to start the tensor shape")?;
-        let mut dims = Vec::new();
-        loop {
-            match self.peek().kind {
-                TokenKind::Int(0) => {
-                    return Err(CompileError::new("tensor dimensions must be > 0", self.peek().span))
-                }
-                TokenKind::Int(d) => {
-                    self.advance();
-                    dims.push(d);
-                }
-                _ => return Err(self.unexpected("a constant tensor dimension")),
-            }
-            if !self.eat(&TokenKind::Comma) {
+    fn params(&mut self) -> Result<Vec<Param>> {
+        self.expect(Sym::LParen, "`(`")?;
+        let mut params = Vec::new();
+        while !self.at(Sym::RParen) {
+            let (name, span) = self.ident("a parameter name")?;
+            self.expect(Sym::Colon, "`:` and a parameter type")?;
+            let ty = self.type_expr()?;
+            params.push(Param { name, ty, resolved: None, span });
+            if !self.eat(Sym::Comma) {
                 break;
             }
         }
-        self.expect(TokenKind::RBracket, "`]` or `,`")?;
-        // `tensor<f32, [4]>= x` lexes `>=`; split it into `>` + `=`.
-        if self.at(&TokenKind::GtEq) {
-            self.tokens[self.pos].kind = TokenKind::Assign;
-        } else {
-            self.expect(TokenKind::Gt, "`>` to close the tensor type")?;
-        }
-        if !elem.is_numeric() {
-            return Err(CompileError::new(format!("tensor elements must be numeric, not `{elem}`"), elem_span));
-        }
-        let tensor = TensorType::new(elem, &dims).ok_or_else(|| {
-            CompileError::new(format!("tensor rank must be 1..={}", crate::types::MAX_RANK), span)
-        })?;
-        if tensor.len().is_none() {
-            return Err(CompileError::new("tensor is too large", span));
-        }
-        Ok(Type::Tensor(tensor))
+        self.expect(Sym::RParen, "`)` or `,`")?;
+        Ok(params)
     }
 
-    // ---- statements ----------------------------------------------------
-
-    fn stmt(&mut self) -> Result<Stmt> {
-        let start = self.peek().span;
-        let next_is = |p: &Parser, k: TokenKind| p.peek_kind_at(1) == &k;
-        match self.peek().kind.clone() {
-            TokenKind::Let | TokenKind::Var => self.decl(start),
-            TokenKind::For => self.for_loop(LoopMode::Seq, start),
-            TokenKind::Ident(w) if w == "parallel" && next_is(self, TokenKind::For) => {
-                self.advance();
-                self.for_loop(LoopMode::Parallel, start)
-            }
-            TokenKind::Ident(w) if w == "simd" && next_is(self, TokenKind::For) => {
-                self.advance();
-                self.for_loop(LoopMode::Simd, start)
-            }
-            TokenKind::Ident(w) if w == "print" && next_is(self, TokenKind::LParen) => self.print(start),
-            TokenKind::Ident(_) => self.assign(start),
-            _ => Err(self.unexpected("a statement")),
-        }
-    }
-
-    fn decl(&mut self, span: Span) -> Result<Stmt> {
-        let mutable = self.advance().kind == TokenKind::Var;
-        let (name, _) = self.ident("a variable name")?;
-        let ty = if self.eat(&TokenKind::Colon) { Some(self.type_name()?) } else { None };
-        let init = if self.eat(&TokenKind::Assign) {
-            Some(self.expr()?)
-        } else if matches!(ty, Some(Type::Tensor(_))) {
-            None // zero-initialized tensor
-        } else {
-            return Err(self.unexpected("`=` (variables must be initialized)"));
-        };
-        self.expect(TokenKind::Semi, "`;`")?;
-        Ok(Stmt::Decl { name, mutable, ty, init, span })
-    }
-
-    fn print(&mut self, span: Span) -> Result<Stmt> {
-        self.advance(); // `print`
-        self.expect(TokenKind::LParen, "`(`")?;
-        let args = self.expr_list(TokenKind::RParen)?;
-        self.expect(TokenKind::RParen, "`)` or `,`")?;
-        self.expect(TokenKind::Semi, "`;`")?;
-        Ok(Stmt::Print { args, span })
-    }
-
-    fn assign(&mut self, span: Span) -> Result<Stmt> {
-        let (name, _) = self.ident("a variable name")?;
-        let target = if self.eat(&TokenKind::LBracket) {
-            let idx = self.expr_list(TokenKind::RBracket)?;
-            self.expect(TokenKind::RBracket, "`]` or `,`")?;
-            Place::Index(name, idx)
-        } else {
-            Place::Var(name)
-        };
-        let op = match self.peek().kind {
-            TokenKind::Assign => None,
-            TokenKind::PlusAssign => Some(BinOp::Add),
-            TokenKind::MinusAssign => Some(BinOp::Sub),
-            TokenKind::StarAssign => Some(BinOp::Mul),
-            TokenKind::SlashAssign => Some(BinOp::Div),
-            _ => return Err(self.unexpected("an assignment operator")),
-        };
-        self.advance();
-        let value = self.expr()?;
-        self.expect(TokenKind::Semi, "`;`")?;
-        Ok(Stmt::Assign { target, op, value, span })
-    }
-
-    fn for_loop(&mut self, mode: LoopMode, span: Span) -> Result<Stmt> {
-        self.expect(TokenKind::For, "`for`")?;
-        let (var, _) = self.ident("a loop variable name")?;
-        self.expect(TokenKind::In, "`in`")?;
-        let start = self.expr()?;
-        self.expect(TokenKind::DotDot, "`..` (ranges are written `start..end`)")?;
-        let end = self.expr()?;
-        let mut reduce = Vec::new();
-        if self.at_ident("reduce") && self.peek_kind_at(1) == &TokenKind::LParen {
-            self.advance();
-            self.advance();
-            loop {
-                let op_span = self.peek().span;
-                let op = match self.advance().kind {
-                    TokenKind::Plus => BinOp::Add,
-                    TokenKind::Star => BinOp::Mul,
-                    _ => return Err(CompileError::new("expected reduction operator `+` or `*`", op_span)),
-                };
-                self.expect(TokenKind::Colon, "`:` after the reduction operator")?;
-                let (name, span) = self.ident("a variable to reduce")?;
-                reduce.push(Reduction { op, name, span });
-                if !self.eat(&TokenKind::Comma) {
-                    break;
-                }
-            }
-            self.expect(TokenKind::RParen, "`)` to close `reduce(...)`")?;
-        }
+    fn fn_decl(&mut self, inline: bool, kernel: bool, span: Span) -> Result<FnDecl> {
+        self.expect_kw(Kw::Fn, "`fn`")?;
+        let (name, _) = self.ident("a function name")?;
+        let params = self.params()?;
+        let ret = if self.eat(Sym::Arrow) { Some(self.type_expr()?) } else { None };
         let body = self.block()?;
-        Ok(Stmt::For(Box::new(ForLoop { mode, var, var_ty: None, start, end, reduce, body, span })))
+        Ok(FnDecl { name, params, ret, ret_resolved: None, body, inline, kernel, span })
     }
 
-    fn block(&mut self) -> Result<Vec<Stmt>> {
-        self.expect(TokenKind::LBrace, "`{`")?;
-        let mut stmts = Vec::new();
-        while !self.at(&TokenKind::RBrace) {
-            if self.at(&TokenKind::Eof) {
-                return Err(self.unexpected("`}`"));
-            }
-            stmts.push(self.stmt()?);
+    fn extern_fn(&mut self, span: Span) -> Result<ExternFn> {
+        let abi_span = self.span();
+        let abi = self.string("`\"C\"` after `extern`")?;
+        if abi != "C" {
+            return err(format!("unsupported ABI `{abi}` (only `extern \"C\"`)"), abi_span);
         }
-        self.advance();
-        Ok(stmts)
+        self.expect_kw(Kw::Fn, "`fn`")?;
+        let (name, _) = self.ident("a function name")?;
+        let params = self.params()?;
+        let ret = if self.eat(Sym::Arrow) { Some(self.type_expr()?) } else { None };
+        self.expect(Sym::Semi, "`;` (extern functions have no body)")?;
+        Ok(ExternFn { name, params, ret, ret_resolved: None, span })
+    }
+
+    fn struct_decl(&mut self, span: Span) -> Result<StructDecl> {
+        let (name, _) = self.ident("a struct name")?;
+        self.expect(Sym::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        while !self.at(Sym::RBrace) {
+            let (fname, fspan) = self.ident("a field name")?;
+            self.expect(Sym::Colon, "`:` and a field type")?;
+            let ty = self.type_expr()?;
+            fields.push(FieldDecl { name: fname, ty, resolved: None, span: fspan });
+            if !self.eat(Sym::Comma) {
+                break;
+            }
+        }
+        self.expect(Sym::RBrace, "`}` or `,`")?;
+        Ok(StructDecl { name, fields, span })
     }
 }

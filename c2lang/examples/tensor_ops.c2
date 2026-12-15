@@ -1,0 +1,74 @@
+// tensor_ops.c2 — C// v0.3 tensor engine: dynamic shapes, zero-copy views, matmul with
+// fused epilogues, broadcasting, NN builtins, f16 / int8 and explicit SIMD vectors.
+// Inspect the fusion plan with: c2c emit --ir examples/tensor_ops.c2
+
+fn ramp(rows: i64, cols: i64) -> tensor<f32, [?, ?]> {
+    var t: tensor<f32, [?, ?]> = zeros(rows, cols);
+    for i in 0..rows {
+        for j in 0..cols {
+            t[i, j] = ((i * cols + j) % 7) as f32 - 3.0;
+        }
+    }
+    return t;      // heap tensors are moved out, never copied
+}
+
+let x = ramp(4, 6);                       // tensor<f32, [?, ?]> on the heap
+let w = ramp(6, 3);
+let b: tensor<f32, [3]> = [0.5, -0.5, 1.0];
+
+// One GEMM; bias + ReLU run in its epilogue while results are in registers.
+let y = relu(x @ w + b);
+print("relu(x @ w + b) row 0:", y[0, 0], y[0, 1], y[0, 2]);
+
+// Zero-copy views: slices and transposes share storage with `x`.
+let top = x[0..2, :];
+let col = x[:, 1];
+let xt = transpose(x);
+print("views:", top[1, 5], col[3], xt[5, 1], shape(xt, 0), "x", shape(xt, 1));
+
+// Broadcasting: [4, 6] * [6] - scalar.
+let gains: tensor<f32, [6]> = [1, 2, 3, 4, 5, 6];
+let scaled = x * gains - 1.0;
+print("broadcast:", scaled[1, 5]);
+
+// Row-wise NN operators.
+let p = softmax(x);
+var row_total = 0.0;
+for j in 0..6 { row_total += p[2, j] as f64; }
+print("softmax row sum:", round(row_total * 1e6) / 1e6);
+let ones: tensor<f32, [6]> = [1, 1, 1, 1, 1, 1];
+let zero: tensor<f32, [6]> = [0, 0, 0, 0, 0, 0];
+let n = layernorm(x, ones, zero);
+print("layernorm mean ~0:", round(sum(n) as f64 * 1e4) / 1e4);
+let g = gelu(x);
+print("gelu(-3, 0):", round(g[0, 0] as f64 * 1e6) / 1e6, g[0, 6 - 1 - 2]);
+
+// Reductions.
+let col_sums = sum(x, 0);
+print("sum(x) =", sum(x), "| sum(x, 0)[0] =", col_sums[0]);
+
+// In-place updates through views and compound assignment.
+var acc: tensor<f32, [4, 6]>;
+acc = x;
+acc += x * 2.0;
+acc[0, :] = 0.0;
+print("acc:", acc[0, 3], acc[1, 0]);
+
+// Half precision and int8 quantized matmul (i32 accumulation).
+let xh = x as f16;
+let yh = xh @ (w as f16);
+print("f16 matmul:", yh[0, 0], "| f32:", (x @ w)[0, 0]);
+let qa: tensor<i8, [2, 3]> = [1, -2, 3, 4, 5, -6];
+let qb: tensor<i8, [3, 2]> = [7, 8, 9, -10, 11, 12];
+let qc = qa @ qb;
+print("int8 matmul:", qc[0, 0], qc[0, 1], qc[1, 0], qc[1, 1]);
+
+// Explicit SIMD: 16 lanes of f32 (one AVX-512 register).
+var data: tensor<f32, [64]>;
+for i in 0..64 { data[i] = i as f32; }
+var vacc: vec<f32, 16> = splat(0.0);
+for i in 0..4 {
+    let v: vec<f32, 16> = vload(data, i * 16);
+    vacc += v * v;
+}
+print("sum of squares 0..63 =", hsum(vacc));

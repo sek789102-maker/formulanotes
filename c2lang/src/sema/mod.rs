@@ -1,241 +1,273 @@
-//! Semantic analysis: name resolution, static type inference/checking, mutability and
-//! data-race checks for parallel/SIMD loops.
+//! Semantic analysis: resolves names and types, checks every expression, enforces
+//! mutability, ownership (moves of heap tensors / device buffers), data-race freedom of
+//! parallel loops and definite returns. Fills `Expr::ty` and all `resolved` fields.
 //!
-//! Annotates every `Expr` with its type (`Expr::ty`). Rules for v0.2:
-//! - No implicit conversions between typed values; use `expr as T`.
-//! - Untyped numeric literals adopt the type their context expects
-//!   (integer literals default to `i64`, float literals to `f64`).
-//! - `let` bindings are immutable; only `var` bindings may be assigned.
-//! - Blocks open a scope; shadowing a visible name is an error.
-//! - Inside `parallel for` / `simd for`, a scalar declared outside the loop may only be
-//!   written if it is listed in `reduce(...)`. Tensor elements may be written freely:
-//!   distinct iterations must touch distinct elements (as in OpenMP).
+//! Files: `mod.rs` (global tables, type resolution, scopes), `items.rs` (functions,
+//! structs, consts), `stmt.rs`, `expr.rs`, `place.rs` (lvalues, moves), `call.rs`
+//! (functions and builtins), `tensor.rs` (indexing, slicing, tensor algebra).
 
+mod call;
 mod expr;
+mod items;
+mod place;
+mod stmt;
+mod tensor;
+mod tensor_ops;
 #[cfg(test)]
 mod tests;
 
-use crate::ast::{ExprKind, ForLoop, LoopMode, Place, Program, Stmt, Type};
-use crate::diagnostics::{CompileError, Result};
+pub use call::UNARY_MATH;
+
+use crate::ast::{DimExpr, LoopMode, Program, TypeExpr};
+use crate::diagnostics::{err, Result};
 use crate::token::Span;
-use expr::{check_arith, expect_type, is_builtin};
+use crate::types::{Dim, Kind, Storage, Type};
 use std::collections::HashMap;
 
-/// Tensors declared inside a block live on the stack; bigger ones must be top-level
-/// (where they get static, zero-cost storage).
+/// Tensors declared inside functions or blocks live on the stack; bigger ones must be
+/// top-level (static storage) or dynamic (heap).
 pub const MAX_STACK_TENSOR_BYTES: u64 = 256 * 1024;
+pub const MAX_RANK: usize = 4;
 
+#[derive(Debug, Clone)]
+pub struct FnSig {
+    pub params: Vec<Type>,
+    pub ret: Type,
+    pub kernel: bool,
+    pub is_extern: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructInfo {
+    pub fields: Vec<(String, Type)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ConstVal {
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+}
+
+#[derive(Debug, Clone)]
 pub struct Binding {
     pub ty: Type,
     pub mutable: bool,
+    /// Bound to a `&T` / `&mut T` parameter: may not be moved out of.
+    pub by_ref: bool,
+    pub moved: bool,
+    /// Loop nesting depth at the declaration (moves inside deeper loops are rejected).
+    pub loop_depth: usize,
 }
 
 /// An enclosing `parallel for` / `simd for` body.
 struct Region {
     mode: LoopMode,
-    /// Index of the scope that holds the loop body; bindings in lower scopes are shared.
     floor: usize,
     reduce: Vec<String>,
 }
 
-pub struct Sema {
-    scopes: Vec<HashMap<String, Binding>>,
-    regions: Vec<Region>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LoopKind {
+    Plain,
+    Parallel,
+    Simd,
 }
 
-const RESERVED: &[&str] = &["print", "fn", "if", "else", "while", "return", "struct"];
+struct FnCtx {
+    ret: Type,
+    kernel: bool,
+}
+
+pub struct Sema {
+    structs: HashMap<String, StructInfo>,
+    fns: HashMap<String, FnSig>,
+    consts: HashMap<String, (Type, ConstVal)>,
+    scopes: Vec<HashMap<String, Binding>>,
+    regions: Vec<Region>,
+    loops: Vec<LoopKind>,
+    cur_fn: Option<FnCtx>,
+}
 
 pub fn check_program(program: &mut Program) -> Result<()> {
-    let mut sema = Sema { scopes: vec![HashMap::new()], regions: Vec::new() };
-    sema.block(&mut program.stmts)
+    let mut s = Sema {
+        structs: HashMap::new(),
+        fns: HashMap::new(),
+        consts: HashMap::new(),
+        scopes: Vec::new(),
+        regions: Vec::new(),
+        loops: Vec::new(),
+        cur_fn: None,
+    };
+    s.check(program)
 }
 
 impl Sema {
-    fn block(&mut self, stmts: &mut [Stmt]) -> Result<()> {
-        stmts.iter_mut().try_for_each(|s| self.stmt(s))
-    }
+    // ---- types ---------------------------------------------------------
 
-    /// Finds a visible binding and the index of the scope that declares it.
-    fn lookup(&self, name: &str, span: Span) -> Result<(&Binding, usize)> {
-        self.scopes
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(i, scope)| scope.get(name).map(|b| (b, i)))
-            .ok_or_else(|| CompileError::new(format!("undeclared variable `{name}`"), span))
-    }
-
-    fn declare(&mut self, name: &str, binding: Binding, span: Span) -> Result<()> {
-        if RESERVED.contains(&name) || Type::from_name(name).is_some() || is_builtin(name) {
-            return Err(CompileError::new(format!("`{name}` is a reserved name"), span));
-        }
-        if self.lookup(name, span).is_ok() {
-            return Err(CompileError::new(format!("variable `{name}` is already declared"), span));
-        }
-        self.scopes.last_mut().unwrap().insert(name.to_string(), binding);
-        Ok(())
-    }
-
-    fn stmt(&mut self, stmt: &mut Stmt) -> Result<()> {
-        match stmt {
-            Stmt::Decl { name, mutable, ty, init, span } => {
-                let actual = self.decl_type(*ty, init.as_mut(), *span)?;
-                *ty = Some(actual);
-                self.declare(name, Binding { ty: actual, mutable: *mutable }, *span)
-            }
-            Stmt::Assign { target, op, value, span } => {
-                let (binding, scope) = self.lookup(target.name(), *span)?;
-                let (ty, mutable) = (binding.ty, binding.mutable);
-                let name = target.name().to_string();
-                if !mutable {
-                    return Err(CompileError::new(
-                        format!("cannot assign to immutable variable `{name}` (declare it with `var`)"),
-                        *span,
-                    ));
+    pub(crate) fn resolve(&self, t: &TypeExpr, allow_ref: bool) -> Result<Type> {
+        Ok(match t {
+            TypeExpr::Named(name, span) => match Type::from_name(name) {
+                Some(Type::VOID) => return err("`void` is only allowed as a return type", *span),
+                Some(ty) => ty,
+                None if self.structs.contains_key(name) => Type::intern(Kind::Struct(name.clone())),
+                None => return err(format!("unknown type `{name}`"), *span),
+            },
+            TypeExpr::Tensor { elem, dims, span } => {
+                let elem_ty = self.resolve(elem, false)?;
+                if !elem_ty.is_numeric() {
+                    return err(format!("tensor elements must be numeric, not `{elem_ty}`"), *span);
                 }
-                let target_ty = match target {
-                    Place::Var(_) if matches!(ty, Type::Tensor(_)) => {
-                        return Err(CompileError::new(
-                            format!("cannot assign a whole tensor; assign elements like `{name}[i] = ...`"),
-                            *span,
-                        ))
-                    }
-                    Place::Var(_) => {
-                        self.check_shared_write(&name, scope, *span)?;
-                        ty
-                    }
-                    Place::Index(_, idx) => self.index(&name, ty, idx, *span)?,
+                if dims.len() > MAX_RANK {
+                    return err(format!("tensor rank must be 1..={MAX_RANK}"), *span);
+                }
+                let dims = dims.iter().map(|d| self.resolve_dim(d, *span)).collect::<Result<Vec<_>>>()?;
+                let storage = if dims.contains(&Dim::Dyn) { Storage::Heap } else { Storage::Inline };
+                if storage == Storage::Inline && crate::types::static_len(&dims).is_none() {
+                    return err("tensor is too large", *span);
+                }
+                Type::tensor(elem_ty, dims, storage)
+            }
+            TypeExpr::Ptr { pointee, volatile } => {
+                let p = self.resolve(pointee, false)?;
+                Type::ptr(p, *volatile)
+            }
+            TypeExpr::Ref { inner, mutable } => {
+                let span = type_span(inner);
+                if !allow_ref {
+                    return err("references `&T` are only allowed as parameter types", span);
+                }
+                Type::intern(Kind::Ref { inner: self.resolve(inner, false)?, mutable: *mutable })
+            }
+            TypeExpr::Vec { elem, lanes } => {
+                let span = type_span(elem);
+                let e = self.resolve(elem, false)?;
+                let Dim::Fixed(n) = self.resolve_dim(lanes, span)? else {
+                    return err("vector lane count must be a constant", span);
                 };
-                let actual = self.expr(value, Some(target_ty))?;
-                expect_type(target_ty, actual, value.span)?;
-                if let Some(op) = op {
-                    check_arith(*op, target_ty, *span)?;
+                let bytes = n * e.scalar_size().unwrap_or(0);
+                if !e.is_numeric() || e.is_half() || !n.is_power_of_two() || n < 2 || bytes > 64 {
+                    return err(
+                        format!("`vec<{e}, {n}>` is not a supported SIMD type (numeric, non-half, 2..=64 bytes, power-of-two lanes)"),
+                        span,
+                    );
                 }
-                Ok(())
+                Type::intern(Kind::Vec { elem: e, lanes: n as u32 })
             }
-            Stmt::Print { args, .. } => args.iter_mut().try_for_each(|a| self.expr(a, None).map(drop)),
-            Stmt::For(l) => self.for_loop(l),
+            TypeExpr::Atomic(inner) => {
+                let e = self.resolve(inner, false)?;
+                if !(e.is_int() || e == Type::F32 || e == Type::F64) {
+                    return err(format!("`atomic<{e}>` is not supported (integers, f32, f64)"), type_span(inner));
+                }
+                Type::intern(Kind::Atomic(e))
+            }
+            TypeExpr::Device(inner) => {
+                let e = self.resolve(inner, false)?;
+                if !e.is_numeric() {
+                    return err(format!("`device<{e}>` must hold numbers"), type_span(inner));
+                }
+                Type::intern(Kind::Device(e))
+            }
+        })
+    }
+
+    fn resolve_dim(&self, d: &DimExpr, span: Span) -> Result<Dim> {
+        match d {
+            DimExpr::Lit(0) => err("tensor dimensions must be > 0", span),
+            DimExpr::Lit(n) => Ok(Dim::Fixed(*n)),
+            DimExpr::Dyn => Ok(Dim::Dyn),
+            DimExpr::Name(name, span) => match self.consts.get(name) {
+                Some((_, ConstVal::Int(v))) if *v > 0 => Ok(Dim::Fixed(*v as u64)),
+                Some(_) => err(format!("constant `{name}` must be a positive integer to be a dimension"), *span),
+                None => err(format!("unknown constant `{name}` in tensor shape"), *span),
+            },
         }
     }
 
-    /// Resolves the type of a declaration and checks its initializer.
-    fn decl_type(&mut self, declared: Option<Type>, init: Option<&mut crate::ast::Expr>, span: Span) -> Result<Type> {
-        let Some(Type::Tensor(t)) = declared else {
-            let init = init.expect("parser requires initializers for scalars");
-            if let ExprKind::ArrayLit(_) = init.kind {
-                return Err(CompileError::new(
-                    "array literal needs a tensor type, e.g. `let v: tensor<f32, [3]> = [1, 2, 3];`",
-                    init.span,
-                ));
-            }
-            let actual = self.expr(init, declared)?;
-            if let Some(d) = declared {
-                expect_type(d, actual, init.span)?;
-            }
-            return Ok(actual);
-        };
-        let tensor = Type::Tensor(t);
-        let bytes = tensor.byte_size().filter(|b| *b <= 1 << 36);
-        let Some(bytes) = bytes else {
-            return Err(CompileError::new(format!("`{tensor}` is too large (limit 64 GiB)"), span));
-        };
-        if self.scopes.len() > 1 && bytes > MAX_STACK_TENSOR_BYTES {
-            return Err(CompileError::new(
-                format!(
-                    "`{tensor}` ({bytes} bytes) is too large for a block-local tensor (limit {} KiB); \
-                     declare it at top level",
-                    MAX_STACK_TENSOR_BYTES / 1024
-                ),
-                span,
-            ));
+    /// Owned values that are moved, not copied: heap tensors, device buffers and structs
+    /// containing them.
+    pub(crate) fn is_move_only(&self, t: Type) -> bool {
+        match t.kind() {
+            Kind::Tensor { storage, .. } => storage == Storage::Heap,
+            Kind::Device(_) => true,
+            Kind::Struct(n) => self.structs[&n].fields.iter().any(|(_, f)| self.is_move_only(*f)),
+            _ => false,
         }
-        match init {
-            None => {}
-            Some(init) => {
-                let ExprKind::ArrayLit(items) = &mut init.kind else {
-                    return Err(CompileError::new(
-                        "a tensor can only be initialized with an array literal `[...]` (or omitted for zeros)",
-                        init.span,
-                    ));
-                };
-                let len = t.len().unwrap_or(0);
-                if items.len() as u64 != len {
-                    return Err(CompileError::new(
-                        format!("`{tensor}` has {len} elements but the literal has {}", items.len()),
-                        init.span,
-                    ));
-                }
-                for item in items.iter_mut() {
-                    let ty = self.expr(item, Some(t.elem()))?;
-                    expect_type(t.elem(), ty, item.span)?;
-                }
-                init.ty = Some(tensor);
-            }
-        }
-        Ok(tensor)
     }
 
-    /// Rejects writes to a scalar shared across iterations of an enclosing parallel/SIMD loop.
-    fn check_shared_write(&self, name: &str, scope: usize, span: Span) -> Result<()> {
-        for region in &self.regions {
-            if scope < region.floor && !region.reduce.iter().any(|r| r == name) {
-                let kind = if region.mode == LoopMode::Parallel { "parallel" } else { "simd" };
-                return Err(CompileError::new(
-                    format!(
-                        "data race: `{name}` is shared by all iterations of this `{kind} for`; \
-                         add `reduce(+: {name})` to the loop or declare it inside the loop"
-                    ),
-                    span,
-                ));
-            }
+    /// Values with a fixed address that can neither be copied nor moved (atomics).
+    pub(crate) fn is_pinned(&self, t: Type) -> bool {
+        match t.kind() {
+            Kind::Atomic(_) => true,
+            Kind::Struct(n) => self.structs[&n].fields.iter().any(|(_, f)| self.is_pinned(*f)),
+            _ => false,
         }
-        Ok(())
     }
 
-    fn for_loop(&mut self, l: &mut ForLoop) -> Result<()> {
-        let ty = self.unify_operands(&mut l.start, &mut l.end, None)?;
-        if !ty.is_int() {
-            return Err(CompileError::new(format!("loop bounds must be integers, found `{ty}`"), l.start.span));
-        }
-        l.var_ty = Some(ty);
-        if l.mode != LoopMode::Seq {
-            // Allowed: `simd for` inside `parallel for`. Anything else nested is rejected.
-            if l.mode == LoopMode::Parallel && !self.regions.is_empty() {
-                return Err(CompileError::new(
-                    "`parallel for` cannot be nested inside another `parallel for` or `simd for`",
-                    l.span,
-                ));
-            }
-            if self.regions.iter().any(|r| r.mode == LoopMode::Simd) {
-                return Err(CompileError::new("`simd for` loops cannot be nested", l.span));
-            }
-            for r in &l.reduce {
-                let (b, scope) = self.lookup(&r.name, r.span)?;
-                if !b.mutable || !b.ty.is_numeric() {
-                    return Err(CompileError::new(
-                        format!("reduction variable `{}` must be a numeric `var`, found `{}`", r.name, b.ty),
-                        r.span,
-                    ));
-                }
-                // The variable must also be writable in every enclosing region.
-                self.check_shared_write(&r.name, scope, r.span)?;
-            }
-        } else if let Some(r) = l.reduce.first() {
-            return Err(CompileError::new("`reduce` is only allowed on `parallel for` and `simd for`", r.span));
-        }
+    // ---- scopes --------------------------------------------------------
 
+    fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
-        if l.mode != LoopMode::Seq {
-            let reduce = l.reduce.iter().map(|r| r.name.clone()).collect();
-            self.regions.push(Region { mode: l.mode, floor: self.scopes.len() - 1, reduce });
-        }
-        let result = self
-            .declare(&l.var, Binding { ty, mutable: false }, l.span)
-            .and_then(|_| self.block(&mut l.body));
-        if l.mode != LoopMode::Seq {
-            self.regions.pop();
-        }
+    }
+
+    fn pop_scope(&mut self) {
         self.scopes.pop();
-        result
+    }
+
+    pub(crate) fn lookup(&self, name: &str) -> Option<(&Binding, usize)> {
+        self.scopes.iter().enumerate().rev().find_map(|(i, s)| s.get(name).map(|b| (b, i)))
+    }
+
+    fn lookup_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        self.scopes.iter_mut().rev().find_map(|s| s.get_mut(name))
+    }
+
+    pub(crate) fn declare(&mut self, name: &str, ty: Type, mutable: bool, by_ref: bool, span: Span) -> Result<()> {
+        if Type::from_name(name).is_some() || name == "print" {
+            return err(format!("`{name}` is a reserved name"), span);
+        }
+        if self.lookup(name).is_some() || self.consts.contains_key(name) {
+            return err(format!("`{name}` is already declared"), span);
+        }
+        let b = Binding { ty, mutable, by_ref, moved: false, loop_depth: self.loops.len() };
+        self.scopes.last_mut().unwrap().insert(name.to_string(), b);
+        Ok(())
+    }
+
+    /// Moved-state of every visible binding, for merging control-flow branches.
+    fn moved_state(&self) -> Vec<Vec<(String, bool)>> {
+        self.scopes.iter().map(|s| s.iter().map(|(n, b)| (n.clone(), b.moved)).collect()).collect()
+    }
+
+    fn restore_moved(&mut self, state: &[Vec<(String, bool)>], merge: bool) {
+        for (scope, saved) in self.scopes.iter_mut().zip(state) {
+            for (name, was) in saved {
+                if let Some(b) = scope.get_mut(name) {
+                    b.moved = if merge { b.moved || *was } else { *was };
+                }
+            }
+        }
+    }
+
+    fn in_kernel(&self) -> bool {
+        self.cur_fn.as_ref().is_some_and(|f| f.kernel)
+    }
+
+    /// Block depth inside the current function (0 = function body / top level of main).
+    fn block_depth(&self) -> usize {
+        self.scopes.len().saturating_sub(1)
+    }
+
+    fn in_main(&self) -> bool {
+        self.cur_fn.is_none()
+    }
+}
+
+pub(crate) fn type_span(t: &TypeExpr) -> Span {
+    match t {
+        TypeExpr::Named(_, s) | TypeExpr::Tensor { span: s, .. } => *s,
+        TypeExpr::Ptr { pointee: i, .. } | TypeExpr::Ref { inner: i, .. } => type_span(i),
+        TypeExpr::Vec { elem, .. } => type_span(elem),
+        TypeExpr::Atomic(i) | TypeExpr::Device(i) => type_span(i),
     }
 }

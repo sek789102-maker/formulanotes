@@ -1,0 +1,10 @@
+fib(20) = 6765 | collatz(27) = 111
+length = 5.0 | dot = 25.0
+scaled = 1.5 2.0 | origin x = 0.0
+odd sum below 20 = 100
+through pointer: 15
+ctrl = 49 | status = 48
+multiples of 3: 3334
+strlen = 13 | labs = 42
+f16 0.1 = 0.099975586 | bf16 3 * 3 = 9.0 | as f32: 0.99975586
+io: true true 6.0

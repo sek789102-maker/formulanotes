@@ -1,51 +1,114 @@
-//! Compilation pipeline and host C++ compiler invocation.
+//! Compilation pipeline: module loading (`import`), front end, code generation and the
+//! host C++ compiler invocation.
 
-use crate::{codegen, lexer::Lexer, parser::Parser, sema};
+use crate::ast::{Module, Program};
+use crate::codegen::{self, Options};
+use crate::diagnostics::CompileError;
+use crate::source::SourceMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Options controlling the native build step.
+/// Options of the native build step.
 #[derive(Debug, Clone, Default)]
 pub struct BuildOptions {
     /// Explicit C++ compiler; falls back to `$CXX`, then `clang++`, then `g++`.
     pub cxx: Option<String>,
-    /// Omit `-march=native` so the binary runs on any CPU of the same architecture.
+    /// Omit `-march=native`.
     pub portable: bool,
-    /// Keep the generated `.cpp` next to the output binary.
+    /// Keep the generated source next to the executable.
     pub keep_cpp: bool,
-    /// Never link OpenMP; `parallel for` then uses the runtime's `std::thread` fallback.
-    pub no_openmp: bool,
+    /// Compile `parallel for` with OpenMP (if the compiler supports it).
+    pub openmp: bool,
+    /// Extra libraries to link (`-l name`).
+    pub libs: Vec<String>,
+    pub codegen: Options,
 }
 
-/// How `parallel for` loops were compiled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParallelBackend {
-    /// The program has no `parallel for`.
-    None,
-    OpenMp,
-    StdThread,
+/// Loads `main` and everything it imports (transitively, each file once). Import paths
+/// are relative to the importing file. Only the main file may contain statements.
+pub fn load(main: &Path) -> Result<(Program, SourceMap), String> {
+    let mut sources = SourceMap::default();
+    let mut modules = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut queue = vec![(main.to_path_buf(), None)];
+    while let Some((path, from)) = queue.pop() {
+        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let text = std::fs::read_to_string(&path).map_err(|e| match from {
+            Some(err) => render_with(err, &sources, &format!("cannot read `{}`: {e}", path.display())),
+            None => format!("error: cannot read `{}`: {e}", path.display()),
+        })?;
+        let id = sources.add(path.display().to_string(), text);
+        let module = parse(sources.text(id), id).map_err(|e| e.render(&sources))?;
+        if !modules.is_empty() {
+            if let Some(s) = module.stmts.first() {
+                let e = CompileError::new("imported files may only contain declarations (fn, struct, const, extern)", s.span());
+                return Err(e.render(&sources));
+            }
+        }
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        for (import, span) in module.imports.iter().rev() {
+            queue.push((dir.join(import), Some(CompileError::new("", *span))));
+        }
+        modules.push(module);
+    }
+    Ok((merge(modules), sources))
 }
 
-impl ParallelBackend {
-    pub fn describe(self) -> &'static str {
-        match self {
-            ParallelBackend::None => "none",
-            ParallelBackend::OpenMp => "OpenMP",
-            ParallelBackend::StdThread => "std::thread",
+fn render_with(at: CompileError, sources: &SourceMap, msg: &str) -> String {
+    CompileError::new(msg, at.span).render(sources)
+}
+
+fn parse(text: &str, file: u32) -> crate::diagnostics::Result<Module> {
+    crate::parser::parse_module(crate::lexer::tokenize(text, file)?)
+}
+
+/// Merges parsed modules into one program; the first module is the main file.
+pub fn merge(modules: Vec<Module>) -> Program {
+    let mut p = Program::default();
+    for (i, m) in modules.into_iter().enumerate() {
+        p.fns.extend(m.fns);
+        p.externs.extend(m.externs);
+        p.structs.extend(m.structs);
+        p.consts.extend(m.consts);
+        if i == 0 {
+            p.main = m.stmts;
         }
     }
+    p
 }
 
-/// Runs the front end and code generator. On failure returns a rendered diagnostic.
-pub fn compile_to_cpp(source: &str, file_name: &str) -> Result<String, String> {
-    let render = |e: crate::diagnostics::CompileError| e.render(file_name, source);
-    let tokens = Lexer::new(source).tokenize().map_err(render)?;
-    let mut program = Parser::new(tokens).parse_program().map_err(render)?;
-    sema::check_program(&mut program).map_err(render)?;
-    Ok(codegen::generate(&program, file_name))
+/// Front end + code generation. Errors are rendered diagnostics.
+pub fn compile_to_cpp(input: &Path, opts: &Options) -> Result<String, String> {
+    let (mut program, sources) = load(input)?;
+    crate::sema::check_program(&mut program).map_err(|e| e.render(&sources))?;
+    Ok(codegen::generate(&program, &sources, opts))
 }
 
-/// Picks the host C++ compiler.
+/// The fusion plan of every tensor expression (`c2c emit --ir`).
+pub fn describe_ir(input: &Path) -> Result<String, String> {
+    let (mut program, sources) = load(input)?;
+    crate::sema::check_program(&mut program).map_err(|e| e.render(&sources))?;
+    let mut out = String::new();
+    let mut visit = |e: &crate::ast::Expr| {
+        let g = crate::ir::lower(e);
+        let plan = crate::ir::fuse(&g);
+        out += &format!("{}:{}: {}\n", sources.path(e.span.file), e.span.line, e.ty());
+        out += &crate::ir::describe(&g, &plan);
+    };
+    for f in &program.fns {
+        crate::ir::walk::stmts(&f.body, &mut visit);
+    }
+    crate::ir::walk::stmts(&program.main, &mut visit);
+    if out.is_empty() {
+        out.push_str("(no tensor expressions)\n");
+    }
+    Ok(out)
+}
+
 pub fn find_cxx(explicit: Option<&str>) -> Result<String, String> {
     if let Some(cxx) = explicit {
         return Ok(cxx.to_string());
@@ -55,33 +118,24 @@ pub fn find_cxx(explicit: Option<&str>) -> Result<String, String> {
             return Ok(cxx);
         }
     }
-    for candidate in ["clang++", "g++"] {
-        let ok = Command::new(candidate)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if ok {
-            return Ok(candidate.to_string());
-        }
-    }
-    Err("no C++ compiler found: install clang++ or g++, or set $CXX".into())
+    ["clang++", "g++"]
+        .into_iter()
+        .find(|c| Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false))
+        .map(str::to_string)
+        .ok_or_else(|| "error: no C++ compiler found: install clang++ or g++, or set $CXX".into())
 }
 
-pub fn cxx_flags(portable: bool) -> Vec<&'static str> {
+pub fn cxx_flags(portable: bool, debug: bool) -> Vec<&'static str> {
     let mut flags = vec![
         "-std=c++20",
-        "-O3",
         "-fno-exceptions",
         "-fno-rtti",
-        "-fno-plt",
         "-pthread",
-        // Honour `#pragma omp simd` even without an OpenMP runtime.
         "-fopenmp-simd",
-        "-Wall",
-        "-Wno-unused-variable",
+        "-ffp-contract=fast",
         "-Wno-unknown-pragmas",
     ];
+    flags.extend(if debug { ["-O1", "-g"] } else { ["-O3", "-DNDEBUG"] });
     if !portable {
         flags.push("-march=native");
     }
@@ -108,37 +162,50 @@ pub fn supports_openmp(cxx: &str) -> bool {
     ok
 }
 
-/// Compiles a `.c2` file all the way to a native executable at `output`.
-pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<ParallelBackend, String> {
-    let source = std::fs::read_to_string(input)
-        .map_err(|e| format!("error: cannot read `{}`: {e}", input.display()))?;
-    let file_name = input.display().to_string();
-    let cpp = compile_to_cpp(&source, &file_name)?;
-
-    let cpp_path = if opts.keep_cpp {
-        output.with_extension("cpp")
+/// Compiles a `.c2` program to a native executable; returns a description of the
+/// parallel backend used.
+pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<&'static str, String> {
+    let code = compile_to_cpp(input, &opts.codegen)?;
+    let cuda = opts.codegen.cuda;
+    let ext = if cuda { "cu" } else { "cpp" };
+    let src_path = if opts.keep_cpp || cuda { output.with_extension(ext) } else { temp_path(output, ext) };
+    std::fs::write(&src_path, code).map_err(|e| format!("error: cannot write `{}`: {e}", src_path.display()))?;
+    let explicit = opts.cxx.clone().or_else(|| std::env::var("CXX").ok().filter(|c| !c.trim().is_empty()));
+    let (cxx, backend) = if cuda {
+        ("nvcc".to_string(), "CUDA")
+    } else if opts.openmp {
+        let candidates = match &explicit {
+            Some(c) => vec![c.clone()],
+            None => vec!["clang++".to_string(), "g++".to_string()],
+        };
+        match candidates.into_iter().find(|c| supports_openmp(c)) {
+            Some(c) => (c, "OpenMP"),
+            None => (find_cxx(explicit.as_deref())?, "thread pool (OpenMP unavailable)"),
+        }
     } else {
-        temp_path(output, "cpp")
+        (find_cxx(explicit.as_deref())?, "thread pool")
     };
-    let uses_parallel = cpp.contains("#pragma omp parallel");
-    std::fs::write(&cpp_path, cpp)
-        .map_err(|e| format!("error: cannot write `{}`: {e}", cpp_path.display()))?;
-
-    let (cxx, backend) = choose_backend(opts, uses_parallel)?;
     let mut cmd = Command::new(&cxx);
-    cmd.args(cxx_flags(opts.portable));
-    if backend == ParallelBackend::OpenMp {
-        cmd.arg("-fopenmp");
+    if cuda {
+        cmd.args(["-std=c++20", "-O3", "-x", "cu", "--expt-relaxed-constexpr", "-Xcompiler", "-pthread"]);
+    } else {
+        cmd.args(cxx_flags(opts.portable, opts.codegen.debug));
+        if backend == "OpenMP" {
+            cmd.arg("-fopenmp");
+        }
     }
-    let result = cmd
-        .arg(&cpp_path)
-        .arg("-o")
-        .arg(output)
-        .output();
-    if !opts.keep_cpp {
-        let _ = std::fs::remove_file(&cpp_path);
+    cmd.arg(&src_path).arg("-o").arg(output);
+    for lib in &opts.libs {
+        cmd.arg(format!("-l{lib}"));
     }
-    let out = result.map_err(|e| format!("error: failed to run `{cxx}`: {e}"))?;
+    let result = cmd.output();
+    if !opts.keep_cpp && !cuda {
+        let _ = std::fs::remove_file(&src_path);
+    }
+    let out = result.map_err(|e| {
+        let hint = if cuda { " (install the CUDA toolkit, or use `c2c emit --target cuda`)" } else { "" };
+        format!("error: failed to run `{cxx}`: {e}{hint}")
+    })?;
     if !out.status.success() {
         return Err(format!(
             "error: C++ backend (`{cxx}`) failed — this is a c2c bug, please report it\n{}",
@@ -148,32 +215,9 @@ pub fn build_file(input: &Path, output: &Path, opts: &BuildOptions) -> Result<Pa
     Ok(backend)
 }
 
-/// Picks the C++ compiler and parallel backend. With no explicit compiler (`--cxx` or
-/// `$CXX`), a program using `parallel for` prefers the first candidate that has OpenMP.
-fn choose_backend(opts: &BuildOptions, uses_parallel: bool) -> Result<(String, ParallelBackend), String> {
-    let explicit = opts.cxx.clone().or_else(|| std::env::var("CXX").ok().filter(|c| !c.trim().is_empty()));
-    if !uses_parallel {
-        return Ok((find_cxx(explicit.as_deref())?, ParallelBackend::None));
-    }
-    if !opts.no_openmp {
-        let candidates = match &explicit {
-            Some(cxx) => vec![cxx.clone()],
-            None => vec!["clang++".to_string(), "g++".to_string()],
-        };
-        if let Some(cxx) = candidates.into_iter().find(|c| supports_openmp(c)) {
-            return Ok((cxx, ParallelBackend::OpenMp));
-        }
-    }
-    Ok((find_cxx(explicit.as_deref())?, ParallelBackend::StdThread))
-}
-
 /// A unique scratch path in the system temp directory.
 pub fn temp_path(hint: &Path, ext: &str) -> PathBuf {
     let stem = hint.file_stem().and_then(|s| s.to_str()).unwrap_or("c2");
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let name = format!("c2c-{stem}-{}-{nanos}.{ext}", std::process::id());
-    std::env::temp_dir().join(name)
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    std::env::temp_dir().join(format!("c2c-{stem}-{}-{nanos}.{ext}", std::process::id()))
 }

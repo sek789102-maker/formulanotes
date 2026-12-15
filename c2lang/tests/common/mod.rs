@@ -22,6 +22,7 @@ pub fn scratch(name: &str, source: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("c2c-tests-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, source).unwrap();
     path
 }

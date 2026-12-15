@@ -1,0 +1,11 @@
+relu(x @ w + b) row 0: 4.5 7.5 0.0
+views: 1.0 2.0 1.0 6 x 4
+broadcast: 5.0
+softmax row sum: 1.0
+layernorm mean ~0: -0.0
+gelu(-3, 0): -0.003637 0.0
+sum(x) = -6.0 | sum(x, 0)[0] = 3.0
+acc: 0.0 9.0
+f16 matmul: 4.0 | f32: 4.0
+int8 matmul: 22 64 7 -90
+sum of squares 0..63 = 85344.0

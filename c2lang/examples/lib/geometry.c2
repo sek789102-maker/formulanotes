@@ -1,0 +1,21 @@
+// lib/geometry.c2 — imported by lang_tour.c2. Imported files hold declarations only.
+
+const ORIGIN_X: f64 = 0.0;
+
+struct Vec2 {
+    x: f64,
+    y: f64,
+}
+
+inline fn dot(a: &Vec2, b: &Vec2) -> f64 {
+    return a.x * b.x + a.y * b.y;
+}
+
+fn scale(v: &mut Vec2, k: f64) {
+    v.x *= k;
+    v.y *= k;
+}
+
+fn length(v: &Vec2) -> f64 {
+    return sqrt(dot(v, v));
+}

@@ -1,0 +1,159 @@
+// transformer_hw_control.c2 — a transformer encoder block driving (simulated) hardware.
+//
+// 1. Generates mock model weights, saves them to disk and loads them back.
+// 2. Runs Multi-Head Self-Attention + FFN (Softmax, LayerNorm, MatMul, GELU), attention
+//    in f32 and the FFN in f16, on all cores (thread pool + fused GEMM epilogues).
+// 3. Writes the result to memory-mapped control registers (simulated register file).
+// 4. Prints latency (µs) and throughput (GFLOP/s).
+
+const SEQ = 128;        // tokens
+const DM = 256;         // model width
+const HEADS = 8;
+const DH = 32;          // DM / HEADS
+const FF = 1024;        // feed-forward width
+const ITERS = 50;
+
+struct Block {
+    wq: tensor<f32, [?, ?]>, bq: tensor<f32, [?]>,
+    wk: tensor<f32, [?, ?]>, bk: tensor<f32, [?]>,
+    wv: tensor<f32, [?, ?]>, bv: tensor<f32, [?]>,
+    wo: tensor<f32, [?, ?]>, bo: tensor<f32, [?]>,
+    g1: tensor<f32, [?]>, be1: tensor<f32, [?]>,
+    w1: tensor<f16, [?, ?]>, b1: tensor<f16, [?]>,
+    w2: tensor<f16, [?, ?]>, b2: tensor<f16, [?]>,
+    g2: tensor<f32, [?]>, be2: tensor<f32, [?]>,
+}
+
+// ---- mock weights: deterministic pseudo-random values, round-tripped through disk ----
+fn mock_matrix(rows: i64, cols: i64, seed: u64) -> tensor<f32, [?, ?]> {
+    var t: tensor<f32, [?, ?]> = zeros(rows, cols);
+    var s = seed;
+    let scale = 1.0 / sqrt(rows as f32);
+    for i in 0..rows {
+        for j in 0..cols {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            t[i, j] = (((s >> 40) % 2001) as f32 / 1000.0 - 1.0) * scale;
+        }
+    }
+    return t;
+}
+
+fn mock_vector(n: i64, value: f32) -> tensor<f32, [?]> {
+    let t: tensor<f32, [?]> = full(value, n);
+    return t;
+}
+
+/// Saves a mock matrix to `path` and loads it back (a stand-in for a checkpoint).
+fn checkpoint(path: str, rows: i64, cols: i64, seed: u64) -> tensor<f32, [?, ?]> {
+    let w = mock_matrix(rows, cols, seed);
+    if !save(path, w) {
+        print("error: cannot write", path);
+        exit(1);
+    }
+    var loaded: tensor<f32, [?, ?]> = zeros(rows, cols);
+    if !load(path, loaded) {
+        print("error: cannot read", path);
+        exit(1);
+    }
+    return loaded;
+}
+
+fn load_block() -> Block {
+    return Block {
+        wq: checkpoint("/tmp/c2_wq.bin", DM, DM, 1), bq: mock_vector(DM, 0.01),
+        wk: checkpoint("/tmp/c2_wk.bin", DM, DM, 2), bk: mock_vector(DM, 0.0),
+        wv: checkpoint("/tmp/c2_wv.bin", DM, DM, 3), bv: mock_vector(DM, 0.0),
+        wo: checkpoint("/tmp/c2_wo.bin", DM, DM, 4), bo: mock_vector(DM, 0.0),
+        g1: mock_vector(DM, 1.0), be1: mock_vector(DM, 0.0),
+        w1: checkpoint("/tmp/c2_w1.bin", DM, FF, 5) as f16, b1: mock_vector(FF, 0.02) as f16,
+        w2: checkpoint("/tmp/c2_w2.bin", FF, DM, 6) as f16, b2: mock_vector(DM, 0.0) as f16,
+        g2: mock_vector(DM, 1.0), be2: mock_vector(DM, 0.0),
+    };
+}
+
+// ---- the encoder block ----------------------------------------------------------------
+fn attention(x: &tensor<f32, [?, ?]>, p: &Block) -> tensor<f32, [?, ?]> {
+    let q = x @ p.wq + p.bq;                // each projection: one GEMM, bias fused
+    let k = x @ p.wk + p.bk;
+    let v = x @ p.wv + p.bv;
+    var heads: tensor<f32, [?, ?]> = zeros(SEQ, DM);
+    let scale = 1.0 / sqrt(DH as f32);
+    // Heads in parallel; inside each, zero-copy column views select the head.
+    parallel for h in 0..HEADS {
+        let lo = h * DH;
+        let qh = q[:, lo..lo + DH];
+        let kh = k[:, lo..lo + DH];
+        let vh = v[:, lo..lo + DH];
+        let probs = softmax(qh @ transpose(kh) * scale);
+        heads[:, lo..lo + DH] = probs @ vh;
+    }
+    return heads @ p.wo + p.bo;
+}
+
+fn encoder(x: &tensor<f32, [?, ?]>, p: &Block) -> tensor<f32, [?, ?]> {
+    let x1 = layernorm(x + attention(x, p), p.g1, p.be1);
+    let hidden = gelu((x1 as f16) @ p.w1 + p.b1);       // f16 FFN, GELU fused into the GEMM
+    let ffn = hidden @ p.w2 + p.b2;
+    return layernorm(x1 + ffn as f32, p.g2, p.be2);
+}
+
+// ---- hardware interface (register map of a hypothetical actuator controller) ----------
+const REG_CTRL = 0;       // bit0: start, bits 4..7: mode
+const REG_STATUS = 1;     // bit0: busy, bit1: done
+const REG_CLASS = 2;      // decoded class id
+const REG_CONF = 3;       // confidence, Q16 fixed point
+const REG_DATA = 8;       // 8 data words: pooled features, Q8.8
+
+fn drive_hardware(regs: *volatile u32, out: &tensor<f32, [?, ?]>) -> u32 {
+    regs[REG_STATUS] = 0x1;                          // busy
+    // Mean-pool the sequence into 8 features and pick the strongest.
+    var best: u32 = 0;
+    var best_v: f32 = -1e30;
+    var total: f32 = 0.0;
+    for f in 0..8 {
+        var acc: f32 = 0.0;
+        for t in 0..SEQ { acc += out[t, f * 32]; }
+        let mean = acc / SEQ as f32;
+        regs[REG_DATA + f] = ((mean * 256.0) as i32) as u32;
+        let e = exp(mean);
+        total += e;
+        if e > best_v { best_v = e; best = f as u32; }
+    }
+    regs[REG_CLASS] = best;
+    regs[REG_CONF] = (best_v / total * 65536.0) as u32;
+    regs[REG_CTRL] = 0x1 | (0x2 << 4);               // start, mode 2
+    regs[REG_STATUS] = 0x2;                          // done (the simulated device is instant)
+    return regs[REG_STATUS];
+}
+
+// ---- main ---------------------------------------------------------------------------------
+print("=== C// transformer block -> hardware control ===");
+print("config: seq", SEQ, "| d_model", DM, "| heads", HEADS, "| ffn", FF, "| threads", threads());
+let block = load_block();
+let x = mock_matrix(SEQ, DM, 42);
+
+// Correctness probe: one fused projection element against a scalar loop.
+let q = x @ block.wq + block.bq;
+var ref_q: f32 = 0.0;
+for kk in 0..DM { ref_q += x[5, kk] * block.wq[kk, 7]; }
+ref_q += block.bq[7];
+print("verify fused q[5,7]:", abs(q[5, 7] - ref_q) < 1e-4);
+
+var y = encoder(x, block);                               // warm-up
+let t0 = now();
+for it in 0..ITERS { y = encoder(x, block); }
+let dt = (now() - t0) / ITERS as f64;
+
+let s = SEQ as f64;
+let d = DM as f64;
+let flops = 4.0 * 2.0 * s * d * d + 2.0 * 2.0 * s * s * d + 2.0 * 2.0 * s * d * FF as f64;
+print("latency:", round(dt * 1e7) / 10.0, "us per block | throughput:", round(flops / dt / 1e7) / 100.0, "GFLOP/s");
+
+var row_sum = 0.0;
+for j in 0..DM { row_sum += y[0, j] as f64; }
+print("layernorm row 0 sums to ~0:", abs(row_sum) < 1e-3);
+
+let regs = mmio_sim(16);
+let status = drive_hardware(regs, y);
+print("registers: CTRL", regs[REG_CTRL], "| STATUS", status, "| CLASS", regs[REG_CLASS], "| CONF(Q16)", regs[REG_CONF]);
+print("=== done ===");

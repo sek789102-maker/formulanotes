@@ -1,0 +1,37 @@
+// gpu_saxpy.c2 — GPU kernels in C//.
+// Default target: the grid is emulated on the CPU thread pool (blocks run in parallel).
+// `c2c emit --target cuda examples/gpu_saxpy.c2` prints CUDA C++ for nvcc instead.
+
+@kernel fn saxpy(x: device<f32>, y: device<f32>, a: f32, n: i64) {
+    let i = global_id();
+    if i < n {
+        y[i] = a * x[i] + y[i];
+    }
+}
+
+@kernel fn square_in_place(v: device<f32>, n: i64) {
+    // Grid-stride loop: works for any grid size.
+    var i = global_id();
+    while i < n {
+        v[i] = v[i] * v[i];
+        i += block_dim() * grid_dim();
+    }
+}
+
+let n = 100000;
+var hx: tensor<f32, [?]> = full(2.0, n);
+var hy: tensor<f32, [?]> = zeros(n);
+for i in 0..n { hy[i] = (i % 10) as f32; }
+
+let dx: device<f32> = device_alloc(n);
+let dy: device<f32> = device_alloc(n);
+to_device(dx, hx);
+to_device(dy, hy);
+
+let block = 256;
+launch saxpy[(n + block - 1) / block, block](dx, dy, 0.5, n);
+launch square_in_place[64, block](dy, n);
+to_host(hy, dy);
+
+// y = (0.5 * 2 + i % 10)^2 → (1 + k)^2 for k in 0..10, each 10000 times.
+print("y[0] =", hy[0], "| y[9] =", hy[9], "| sum =", sum(hy));

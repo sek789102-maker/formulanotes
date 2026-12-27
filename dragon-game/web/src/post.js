@@ -1,11 +1,17 @@
 import * as THREE from 'three';
 import { SUN } from './world.js';
 const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
+/** บางไดรเวอร์ resolve MSAA หรือวาดลง half-float ไม่ได้ (ฉากดำทั้งจอ): ลองวาดสี+ความลึกจริงแล้วอ่านกลับ */
+function works(r, type, samples) {
+  const t = new THREE.WebGLRenderTarget(16, 16, { type, samples, depthBuffer: true, generateMipmaps: false }), o = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), gl = r.getContext(), px = new Uint8Array(4); t.depthTexture = new THREE.DepthTexture(16, 16, THREE.UnsignedIntType); t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.NearestFilter;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), s = new THREE.Scene(), c = new THREE.Camera(), a = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: 'void main() { gl_FragColor = vec4(.75, 0., 0., 1.); }' }), b = new THREE.ShaderMaterial({ vertexShader: VS, depthTest: false, uniforms: { t: { value: t.texture }, d: { value: t.depthTexture } }, fragmentShader: 'varying vec2 vUv; uniform sampler2D t, d; void main() { gl_FragColor = vec4(texture2D(t, vUv).r, texture2D(d, vUv).r, 0., 1.); }' }); m.frustumCulled = false; s.add(m);
+  for (let i = 0; i < 9 && gl.getError(); i++); let ok = false; const ac = r.autoClear; r.autoClear = true; try { m.material = a; r.setRenderTarget(t); r.render(s, c); m.material = b; r.setRenderTarget(o); r.render(s, c); r.readRenderTargetPixels(o, 0, 0, 1, 1, px); ok = !gl.getError() && Math.abs(px[0] - 191) < 12 && Math.abs(px[1] - 128) < 12; } catch (e) { } r.autoClear = ac; r.setRenderTarget(null); t.depthTexture.dispose(); t.dispose(); o.dispose(); a.dispose(); b.dispose(); m.geometry.dispose(); return ok;
+}
 /** HDR: ฉาก(เต็ม) -> เอฟเฟกต์(ครึ่ง) -> ไอร้อน(1/4) -> bloom 5 ชั้น -> ลำแสงอาทิตย์ -> tone map */
 export class Post {
   constructor(r, Q) {
-    this.r = r; this.Q = Q; const o = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false }, rt = (x = {}) => new THREE.WebGLRenderTarget(4, 4, { ...o, ...x });
-    this.scene = rt({ depthBuffer: true, samples: Q.msaa }); this.scene.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); this.scene.depthTexture.minFilter = this.scene.depthTexture.magFilter = THREE.NearestFilter;
+    this.r = r; this.Q = Q; const [type, samples] = [[THREE.HalfFloatType, Q.msaa], [THREE.HalfFloatType, 0], [THREE.UnsignedByteType, 0]].find((k, i) => i === 2 || works(r, k[0], k[1])); this.mode = { hdr: type === THREE.HalfFloatType, samples }; const o = { type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false }, rt = (x = {}) => new THREE.WebGLRenderTarget(4, 4, { ...o, ...x });
+    this.scene = rt({ depthBuffer: true, samples }); this.scene.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); this.scene.depthTexture.minFilter = this.scene.depthTexture.magFilter = THREE.NearestFilter;
     this.fx = rt(); this.haze = rt(); this.ray = rt(); this.dn = []; this.up = []; for (let i = 0; i < 6; i++) { this.dn.push(rt()); if (i < 5) this.up.push(rt()); }
     this.q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.q.frustumCulled = false; this.qs = new THREE.Scene(); this.qs.add(this.q); this.cam = new THREE.Camera(); const M = (fs, u) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false, blending: THREE.NoBlending }), v = x => ({ value: x }), V2 = () => v(new THREE.Vector2());
     const K = 'float lum(vec3 c) { return max(c.r, max(c.g, c.b)); } vec3 kz(vec3 c) { return c / (1. + lum(c)); }';

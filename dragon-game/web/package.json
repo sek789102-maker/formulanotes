@@ -1,0 +1,15 @@
+{
+  "name": "dragon-game",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node serve.mjs"
+  },
+  "dependencies": {
+    "@fontsource/chonburi": "^6.0.1",
+    "@fontsource/kanit": "^6.0.1",
+    "esbuild": "^0.28.2",
+    "three": "^0.180.0"
+  }
+}

@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+
+// กุญแจเซ็นไม่อยู่ใน git: สร้าง android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
+def ks = new Properties(), ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+
+android {
+    namespace 'com.sek789102.dragongame'
+    compileSdk 35
+    defaultConfig { applicationId 'com.sek789102.dragongame'; minSdk 24; targetSdk 35; versionCode 1; versionName '1.0' }
+    sourceSets.main.assets.srcDirs = ['../../web/dist']   // ต้องรัน npm run build ใน web/ ก่อน
+    signingConfigs { if (ksFile.exists()) release { storeFile file(ks.storeFile); storePassword ks.storePassword; keyAlias ks.keyAlias; keyPassword ks.keyPassword } }
+    buildTypes { release { minifyEnabled false; signingConfig ksFile.exists() ? signingConfigs.release : signingConfigs.debug } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    lint { checkReleaseBuilds false }
+}
+tasks.named('preBuild') { doFirst { if (!file('../../web/dist/game.js').exists()) throw new GradleException('ยังไม่มี web/dist: รัน npm install && npm run build ในโฟลเดอร์ web ก่อน') } }

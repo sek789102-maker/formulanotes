@@ -1,0 +1,14 @@
+import { clamp } from './util.js';
+const NAMES = ['roar', 'boom', 'thunder', 'fire', 'charge', 'beam', 'palm', 'hit', 'whoosh', 'step', 'ui', 'gong', 'ghost', 'hurt', 'transform', 'orb', 'calm', 'war'];
+export class Sound {
+  constructor() { this.b = {}; this.loops = {}; this.vol = +(localStorage.vol ?? 1); try { const C = window.AudioContext || window.webkitAudioContext; this.c = new C(); this.out = this.c.createDynamicsCompressor(); this.out.threshold.value = -14; this.out.ratio.value = 5; this.m = this.c.createGain(); this.m.gain.value = this.vol; this.out.connect(this.m).connect(this.c.destination); this.mus = this.c.createGain(); this.mus.gain.value = .42; this.mus.connect(this.out); } catch (e) { this.c = null; } }
+  async load(A, tick) { if (!this.c) return; await Promise.all(NAMES.map(async n => { try { const d = await (await fetch(`${A}/${n}.ogg`)).arrayBuffer(); this.b[n] = await new Promise((o, x) => this.c.decodeAudioData(d, o, x)); } catch (e) { console.warn('เสียง', n, e && e.message); } tick?.(); })); }
+  resume() { if (this.c && this.c.state !== 'running' && !this.held) this.c.resume().catch(() => { }); }
+  hold(h) { this.held = h; if (!this.c) return; h ? this.c.suspend().catch(() => { }) : this.c.resume().catch(() => { }); }
+  setVol(v) { this.vol = v; localStorage.vol = v; if (this.m) this.m.gain.value = v; }
+  /** เล่นครั้งเดียว; d = ระยะห่างจากกล้อง (ม.) */
+  play(n, g = 1, r = 1, d = 0, pan = 0) { const b = this.b[n]; if (!b || !this.c) return; const now = this.c.currentTime; this.last ??= {}; if (now - (this.last[n] || -1) < .035) return; this.last[n] = now; const s = this.c.createBufferSource(), a = this.c.createGain(); s.buffer = b; s.playbackRate.value = r * (.96 + Math.random() * .08); a.gain.value = g / (1 + d * .035); if (this.c.createStereoPanner && pan) { const p = this.c.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); s.connect(a).connect(p).connect(this.out); } else s.connect(a).connect(this.out); s.start(); }
+  /** เสียงวน: ตั้งความดังเป้าหมายได้ทุกเฟรม */
+  loop(n, g, r = 1) { if (!this.c || !this.b[n]) return; let L = this.loops[n]; if (!L) { if (g <= .001) return; L = this.loops[n] = { s: this.c.createBufferSource(), a: this.c.createGain() }; L.s.buffer = this.b[n]; L.s.loop = true; L.a.gain.value = 0; L.s.connect(L.a).connect(this.out); L.s.start(); } L.a.gain.setTargetAtTime(g, this.c.currentTime, .06); L.s.playbackRate.setTargetAtTime(r, this.c.currentTime, .1); }
+  music(n) { if (!this.c || this.cur === n) return; const t = this.c.currentTime; if (this.mu) { const o = this.mu; o.a.gain.setTargetAtTime(0, t, .7); setTimeout(() => { try { o.s.stop(); } catch (e) { } }, 4000); } this.cur = n; this.mu = null; if (!n || !this.b[n]) return; const s = this.c.createBufferSource(), a = this.c.createGain(); s.buffer = this.b[n]; s.loop = true; a.gain.value = 0; a.gain.setTargetAtTime(1, t, .8); s.connect(a).connect(this.mus); s.start(); this.mu = { s, a }; }
+}

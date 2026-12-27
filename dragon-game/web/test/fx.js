@@ -1,0 +1,16 @@
+import * as THREE from 'three'; import { World } from '../src/world.js'; import { Post } from '../src/post.js'; import { Dragon, DragonAsset } from '../src/dragon.js'; import { Hero } from '../src/hero.js'; import { FX, C, T } from '../src/fx.js';
+const Q = { level: 1, aniso: 4, shadow: 1024, grass: 2500, msaa: 0, fxScale: .5, parts: 1100, density: 1 }, W = 1100, H = 550, r = new THREE.WebGLRenderer({ preserveDrawingBuffer: true }); r.setSize(W, H); r.shadowMap.enabled = true; document.body.appendChild(r.domElement);
+const s = new THREE.Scene(), c = new THREE.PerspectiveCamera(55, W / H, .3, 3000), v = (...a) => new THREE.Vector3(...a);
+(async () => {
+  const w = await World.load('assets', Q); w.build(s, r); const A = await DragonAsset.load('dragon', 'assets'), D = new Dragon(A); w.pedCurls.material.map = A.tex.pal; s.add(D.root); const h = (await Hero.load('assets')).add(s), P = new Post(r, Q), fx = await FX.load('assets', w, Q); P.size(W, H); fx.fullW = W; fx.fullH = H; for (const f of w.fires) fx.torch(f, 1.5);
+  let t = 5; h.root.position.set(0, 0, 6); h.root.rotation.y = Math.PI;
+  window.cam = (cx, cy, cz, tx, ty, tz, f = 55) => { c.fov = f; c.updateProjectionMatrix(); c.position.set(cx, cy, cz); c.lookAt(tx, ty, tz); c.updateMatrixWorld(); w.focus(v(tx, ty, tz), 34); };
+  window.sim = (kind, time, storm = 0) => { fx.clear(); w.setStorm(storm); w.u.uBagua.value = kind == 'charge' ? 1 : 0; const dt = .033, n = Math.round(time / dt), hs = { speed: 0, grounded: true, charge: kind == 'charge', beam: kind == 'beam' }; D.jawT = D.jaw = kind == 'breath' ? 1 : .2; let dir;
+    if (kind == 'breath') { D.reset(v(-16, 10, -4), v(1, -.12, .12)); D.fwd.set(1, -.22, .2).normalize(); D.look = D.fwd; } for (let i = 0; i < n; i++) { t += dt;
+      if (kind == 'explode' && i == 0) { fx.explode(v(0, 1.2, -6), 2.4); } if (kind == 'qihit' && i == 0) fx.qiHit(v(0, 1.4, 2), .8); if (kind == 'strike' && i == 0) { fx.strike(v(2, 0, -6), 1.2); }
+      if (kind == 'charge') { fx.aura(dt, h.root.position, 1, C.qi); h.u.uGlow.value = .8; if (i == 0) fx.emit({ t: T.SEAL, p: v(0, .12, 6), c: C.qi, s0: 3.4, s1: 3.4, life: 9, heat: 2.6, fout: .1, soft: .3 }); } else h.u.uGlow.value = 0;
+      if (kind == 'beam') { const a = h.palm.L.clone().add(h.palm.R).multiplyScalar(.5), b = v(3, 1.5, -26); fx.beam(0, a, b, .62, C.qi, 1); h.root.rotation.y = Math.atan2(b.x - 0, b.z - 6); if (i % 3 == 0) fx.sparks(b, 5, C.qi, 14); if (i % 2 == 0) fx.emit({ t: T.FLAME, p: b, c: C.qi, s0: 1, s1: 4, life: .5, heat: 8, a: .4, v: v(Math.random() * 6 - 3, 3, 4), soft: 1 }); fx.emit({ t: T.GLOW, p: a, c: C.qi, s0: 1.3, s1: 1.3, life: .05, heat: 5 }); fx.emit({ t: T.GLOW, p: b, c: C.qi, s0: 4, s1: 4, life: .05, heat: 4, soft: 2 }); } else fx.beam(0, v(), v(1), 0, C.qi, 0);
+      if (kind == 'breath') { D.pose(dt); dir = D.fwd.clone(); fx.breath(dt, D.mouth, dir, v()); if (i % 6 == 0) w.flash(D.mouth.clone().addScaledVector(dir, 8), 0xff7a22, 900, .4, 60); } else D.coil(w.altar, 0, dt);
+      h.update(dt, hs); w.update(dt, t); fx.update(dt, c, P.scene.depthTexture, P.fx.width, P.fx.height, t); } P.render(s, fx.scene, fx.haze, c, storm); return [fx.n, r.getContext().getError()]; };
+  window.fx = fx; window.cc = c; window.ready = 1;
+})().catch(e => console.log('FAIL', e.stack));

@@ -37,11 +37,11 @@ public class MainActivity extends Activity {
         a.preferredRefreshRate = 60f; // กันเครื่องร้อนบนจอ 120 Hz
         if (Build.VERSION.SDK_INT >= 30) a.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         getWindow().setAttributes(a);
-        openGame();
+        openGame("");
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void openGame() {
+    private void openGame(String query) {
         web = new WebView(this);
         web.setBackgroundColor(0xFF07060A);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -83,14 +83,14 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
-                // ระบบปิดตัวเรนเดอร์เพราะแรมไม่พอ: เปิดเกมใหม่แทนที่จะเด้งออก
-                if (v == web) { ((ViewGroup) v.getParent()).removeView(v); v.destroy(); openGame(); }
+                // ระบบปิดตัวเรนเดอร์เพราะแรมไม่พอ: เปิดเกมใหม่ด้วยกราฟิกระดับลื่น แทนที่จะเด้งออก
+                if (v == web) { ((ViewGroup) v.getParent()).removeView(v); v.destroy(); openGame("?q=0"); }
                 return true;
             }
         });
         setContentView(web, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         immersive();
-        web.loadUrl("https://" + HOST + "/index.html");
+        web.loadUrl("https://" + HOST + "/index.html" + query);
     }
 
     private static WebResourceResponse fail(int code, String why) {

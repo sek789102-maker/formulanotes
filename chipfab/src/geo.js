@@ -109,7 +109,7 @@ export class Dyn {
       const N = b.n ||= L.map(() => 0), DM = b.dm ||= L.map(() => 0), DC = b.dc ||= L.map(() => 0); N.fill(0); DM.fill(0); DC.fill(0);
       for (const h of b.list) {
         if (!h.on || !h.vis || add && h.i < .012) continue; let l = 0; if (E) { l = pick(R, h.x, h.y, h.z, Math.max(Math.abs(h.sx), Math.abs(h.sy), Math.abs(h.sz)), E); if (l < 0) continue; }
-        let M = b.ms[l]; if (!M) { M = b.ms[l] = new T.InstancedMesh(L[l], mt, b.cap); M.frustumCulled = false; M.instanceMatrix.setUsage(T.DynamicDrawUsage); M.setColorAt(0, this.col); M.instanceColor.setUsage(T.DynamicDrawUsage); M.renderOrder = mt.userData.order || 0; this.scene.add(M); }
+        let M = b.ms[l]; if (!M) { M = b.ms[l] = new T.InstancedMesh(L[l], mt, b.cap); M.matrixAutoUpdate = M.frustumCulled = false; M.instanceMatrix.setUsage(T.DynamicDrawUsage); M.setColorAt(0, this.col); M.instanceColor.setUsage(T.DynamicDrawUsage); M.renderOrder = mt.userData.order || 0; this.scene.add(M); }
         const n = N[l]++, o = n * 16, C = M.instanceColor.array, A = M.instanceMatrix.array;
         const Q = h.q ||= new Float32Array(26); // [0-9] ค่าที่ใช้คำนวณครั้งก่อน [10-25] เมทริกซ์ที่ได้ ของที่ไม่ขยับจึงไม่ต้องคิดซ้ำ
         if (b.geo === 'ribbon') { Q[10] = h.ax; Q[11] = h.ay; Q[12] = h.az; Q[13] = h.w0; Q[14] = h.bx; Q[15] = h.by; Q[16] = h.bz; Q[17] = h.w1; Q[25] = 1; }

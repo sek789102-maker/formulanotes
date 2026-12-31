@@ -14,8 +14,8 @@ let ac; const snd = (f, d = .12, type = 'sine', v = .06, to) => { if (!opt.sound
 const chord = (...n) => n.forEach((f, i) => setTimeout(() => snd(f, .28, 'triangle', .07), i * 80));
 
 const world = new World($('gl')); let sim, playing = false, speed = 1, tab = null, bay = null, selId = 0, key = '';
-function setQ(q) { opt.q = q; world.auto = q === 'auto'; world.q = { auto: 1, high: 1.2, low: .7 }[q]; world.scl = q === 'auto' ? Math.min(1, Math.max(.6, opt.scl || 1)) : 1; world.resize(); }
-world.onScl = s => { opt.scl = s; store.set('chipfab.opt', opt); };
+function setQ(q) { opt.q = q; world.q = { auto: 1, high: 1.2, low: .7 }[q]; world.n = Math.min(7, Math.max(1, opt.n || 2)); world.resize(); }
+world.onN = n => { opt.n = n; store.set('chipfab.opt', opt); };
 function toast(m, c = '') { const d = document.createElement('div'); d.className = c; d.textContent = m; $('toasts').append(d); while ($('toasts').children.length > 3) $('toasts').firstChild.remove(); setTimeout(() => d.remove(), 3200); }
 function pop(txt, x, y, z) { const p = world.project(x, y, z); if (!p || !playing) return; const d = document.createElement('div'); d.className = 'pop'; d.textContent = txt; d.style.left = p[0] - 30 + 'px'; d.style.top = p[1] + 'px'; document.body.append(d); setTimeout(() => d.remove(), 1700); }
 
@@ -193,7 +193,7 @@ let pv = 0, tk = 0, every = 1, iv = [];
 function pace(now) { const d = now - pv; pv = now; if (iv && d > 3 && d < 60) { iv.push(d); if (iv.length > 50) { const m = iv.sort((a, b) => a - b)[8]; every = m < 9.6 ? Math.max(1, Math.round(16.7 / m)) : 1; iv = null; } } return ++tk % every === 0; }
 // ค่าความลื่นบนจอ: ไว้ถ่ายหน้าจอหาสาเหตุบนเครื่องจริง
 const fm = { n: 0, t: 0, w: 0, c: 0 }; function meter() { $('fps').hidden = !opt.fps; fm.n = fm.t = fm.w = fm.c = 0; if (opt.fps && !fm.gpu) { const g = world.r.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); fm.gpu = String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)).replace(/^ANGLE \([^,]*, ([^,]*).*$/, '$1').slice(0, 32); } }
-function count(ms, cpu) { fm.n++; fm.t += ms; fm.w = Math.max(fm.w, ms); fm.c += cpu; if (fm.t < 500) return; const [w, h] = world.px(); $('fps').textContent = `${(fm.n * 1000 / fm.t).toFixed(0)} fps, ${tr('ช้าสุด', 'worst')} ${fm.w.toFixed(0)} ms, CPU ${(fm.c / fm.n).toFixed(1)} ms, ${w}×${h}, ${fm.gpu}`; fm.n = fm.t = fm.w = fm.c = 0; }
+function count(ms, cpu) { fm.n++; fm.t += ms; fm.w = Math.max(fm.w, ms); fm.c += cpu; if (fm.t < 500) return; const [w, h, n] = world.px(); $('fps').textContent = `${(fm.n * 1000 / fm.t).toFixed(0)} fps, ${tr('ช้าสุด', 'worst')} ${fm.w.toFixed(0)} ms, CPU ${(fm.c / fm.n).toFixed(1)} ms, ${w}×${h}, ${tr('งาน', 'step')} ${n}/7, ${fm.gpu}`; fm.n = fm.t = fm.w = fm.c = 0; }
 function loop(now) {
   requestAnimationFrame(loop); if (!pace(now)) return; const t0 = performance.now(), gap = now - last; tick(now); if (opt.fps) count(gap, performance.now() - t0);
 }

@@ -1,0 +1,226 @@
+{
+ "PhinBass": {
+  "Phin_Body": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "PhinBass_Phin_Body_map.webp",
+   "orm": "PhinBass_Phin_Body_orm.webp"
+  },
+  "Phin_Gold": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "PhinBass_Phin_Gold_map.webp",
+   "orm": "PhinBass_Phin_Gold_orm.webp",
+   "normal": "PhinBass_Phin_Gold_normal.webp"
+  },
+  "Phin_Hardware": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "PhinBass_Phin_Hardware_map.webp",
+   "orm": "PhinBass_Phin_Hardware_orm.webp"
+  },
+  "Phin_Neck": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "PhinBass_Phin_Neck_map.webp",
+   "orm": "PhinBass_Phin_Neck_orm.webp",
+   "normal": "PhinBass_Phin_Neck_normal.webp"
+  }
+ },
+ "Rammana": {
+  "Rammana": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "Rammana_Rammana_map.webp",
+   "orm": "Rammana_Rammana_orm.webp",
+   "normal": "Rammana_Rammana_normal.webp"
+  }
+ },
+ "Phin": {
+  "Phin_Body": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "Phin_Phin_Body_map.webp",
+   "orm": "PhinBass_Phin_Body_orm.webp"
+  },
+  "Phin_Gold": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "Phin_Phin_Gold_map.webp",
+   "orm": "Phin_Phin_Gold_orm.webp",
+   "normal": "Phin_Phin_Gold_normal.webp"
+  },
+  "Phin_Hardware": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "Phin_Phin_Hardware_map.webp",
+   "orm": "Phin_Phin_Hardware_orm.webp"
+  },
+  "Phin_Neck": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "Phin_Phin_Neck_map.webp",
+   "orm": "Phin_Phin_Neck_orm.webp",
+   "normal": "PhinBass_Phin_Neck_normal.webp"
+  }
+ },
+ "Wot": {
+  "Wot": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "Wot_Wot_map.webp",
+   "orm": "Wot_Wot_orm.webp",
+   "normal": "Wot_Wot_normal.webp"
+  }
+ },
+ "ChapLek": {
+  "Brass": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "ChapLek_Brass_map.webp",
+   "orm": "ChapLek_Brass_orm.webp",
+   "normal": "ChapLek_Brass_normal.webp"
+  }
+ },
+ "Ching": {
+  "Brass": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "ChapLek_Brass_map.webp",
+   "orm": "ChapLek_Brass_orm.webp",
+   "normal": "ChapLek_Brass_normal.webp"
+  }
+ },
+ "KlongHang": {
+  "KlongHang": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "KlongHang_KlongHang_map.webp",
+   "orm": "KlongHang_KlongHang_orm.webp",
+   "normal": "KlongHang_KlongHang_normal.webp"
+  }
+ },
+ "PongLang": {
+  "PongLang": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "PongLang_PongLang_map.webp",
+   "orm": "PongLang_PongLang_orm.webp",
+   "normal": "PongLang_PongLang_normal.webp"
+  }
+ },
+ "ChapYai": {
+  "Brass": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "ChapLek_Brass_map.webp",
+   "orm": "ChapLek_Brass_orm.webp",
+   "normal": "ChapLek_Brass_normal.webp"
+  }
+ },
+ "SteelPongLang": {
+  "SteelPongLang": {
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rough": 1,
+   "metal": 1,
+   "map": "SteelPongLang_SteelPongLang_map.webp",
+   "orm": "SteelPongLang_SteelPongLang_orm.webp",
+   "normal": "SteelPongLang_SteelPongLang_normal.webp"
+  }
+ }
+}

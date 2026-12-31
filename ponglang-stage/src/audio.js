@@ -1,7 +1,7 @@
 // สังเคราะห์เสียงเครื่องดนตรีอีสานทั้งหมดด้วย WebAudio
 let ctx, out, wet, noiseBuf;
-// ลา โด เร มี ซอล ไล่จากลูกใหญ่ไปลูกเล็ก 12 ลูก
-export const FREQ = [57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84].map(m => 440 * 2 ** ((m - 69) / 12));
+// ลา โด เร มี ซอล ไล่จากลูกใหญ่ไปลูกเล็ก 14 ลูก
+export const FREQ = [57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88].map(m => 440 * 2 ** ((m - 69) / 12));
 export function start() {
   if (ctx) { if (ctx.state !== 'running') ctx.resume(); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
@@ -37,8 +37,11 @@ export function khaen(list, dur = .5, v = 1, t) {
   const l = ctx.createBiquadFilter(); l.type = 'lowpass'; l.frequency.value = 2600; l.connect(g); g.connect(out); g.connect(wet);
   list.forEach(i => { osc(t, FREQ[i], 'sawtooth', l, dur); osc(t, FREQ[i] * 2.004, 'square', l, dur); });
 }
-export function hai(i, v = 1, t) { if (!ctx) return; t = T(t); const f = FREQ[i] / 2; osc(t, f * 1.12, 'triangle', env(t, .65 * v, .55), .6, f); }
-export function chap(v = 1, t, open) { if (!ctx) return; t = T(t); noise(t, .16 * v, open ? .55 : .07, 'highpass', 6500); osc(t, 3150, 'square', env(t, .025 * v, open ? .5 : .06), .5); }
+export function steel(i, v = 1, t) { if (!ctx) return; t = T(t); const f = FREQ[i]; [[1, .34, 1.9], [2.76, .13, 1.1], [5.4, .06, .5], [8.9, .03, .2]].forEach(([k, g, d]) => osc(t, f * k, 'sine', env(t, g * v, d), d)); noise(t, .1 * v, .02, 'highpass', 4000); }
+export function bass(i, v = 1, t) { if (!ctx) return; t = T(t); const f = FREQ[i] / 4, g = env(t, .55 * v, 1.1), l = ctx.createBiquadFilter(); l.type = 'lowpass'; l.frequency.setValueAtTime(1500, t); l.frequency.exponentialRampToValueAtTime(260, t + .5); l.connect(g); osc(t, f, 'sawtooth', l, 1.1); osc(t, f * 2, 'triangle', l, 1.1); }
+export function wot(i, v = 1, t) { if (!ctx) return; t = T(t); osc(t, FREQ[i] * 2, 'sine', env(t, .22 * v, .4, .03), .45); noise(t, .06 * v, .3, 'bandpass', FREQ[i] * 2, 6); }
+export function ching(v = 1, t, open) { if (!ctx) return; t = T(t); const d = open ? 1.8 : .12; [[2650, .16], [2668, .12], [5480, .07], [8900, .03]].forEach(([f, g]) => osc(t, f, 'sine', env(t, g * v, d), d)); }
+export function chap(v = 1, t, open, cut = 6500, dur = .55) { if (!ctx) return; t = T(t); noise(t, .16 * v, open ? dur : .07, 'highpass', cut); osc(t, 3150, 'square', env(t, .025 * v, open ? .5 : .06), .5); }
 export function whoosh() { if (!ctx) return; const t = ctx.currentTime; noise(t, .35, 1.6, 'highpass', 2400); noise(t, .5, .5, 'lowpass', 240); drum(0, 1.2, t); chap(1.4, t, true); }
 
 // ทำนองแต่งใหม่ในบันไดเสียงลายใหญ่
@@ -59,7 +62,8 @@ export function playMusic(cb) {
       if (b === 0 || b === 5) { drum(0, .85, t); setTimeout(onNote, w, 'drum', 0); }
       if ([2, 4, 7].includes(b)) { drum(1 + s % 4, .5, t); setTimeout(onNote, w, 'drum', 1 + s % 4); }
       if (b % 2) chap(.6, t, b === 7);
-      if (b % 4 === 0) hai(b ? 3 : 0, .6, t);
+      if (b % 4 === 0) bass(b ? 3 : 0, .6, t);
+      if (b === 2 || b === 6) ching(.35, t, b === 6);
       if (b === 0 && loop % 3 !== 2) khaen(s % 32 < 16 ? [0, 3, 5] : [1, 4, 6], e * 7.6, .75, t);
       next += e; step++;
     }

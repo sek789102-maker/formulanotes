@@ -1,11 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { build, colliders, instruments, ponglangs, TOP } from './world.js';
+import { build, colliders, TOP, HALL, STAGE, U } from './world.js';
 import * as A from './audio.js';
 
 const $ = id => document.getElementById(id);
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const store = { get best() { try { return +localStorage.best || 0; } catch { return 0; } }, set best(v) { try { localStorage.best = v; } catch {} } };
 
 async function boot() {
   await Promise.all(['700 40px Kanit', '500 40px Kanit'].map(f => document.fonts.load(f, 'โปงลาง A')));
@@ -13,9 +12,9 @@ async function boot() {
   try { R = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' }); }
   catch { $('hint').textContent = 'เครื่องนี้แสดงภาพ 3D ไม่ได้ ลองอัปเดต Android System WebView ใน Play Store แล้วเปิดใหม่'; $('enter').hidden = true; return; }
   R.toneMapping = THREE.ACESFilmicToneMapping; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap;
-  const scene = new THREE.Scene(); scene.background = new THREE.Color('#0c0c10');
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#0c0c10'); scene.fog = new THREE.Fog('#e9e4dc', 40, 260);
   const pm = new THREE.PMREMGenerator(R); scene.environment = pm.fromScene(new RoomEnvironment(), .03).texture; pm.dispose();
-  const cam = new THREE.PerspectiveCamera(62, 2, .06, 110);
+  const cam = new THREE.PerspectiveCamera(62, 2, .08, 170);
   const W = build(scene);
   R.shadowMap.autoUpdate = false; R.shadowMap.needsUpdate = true;
 
@@ -26,33 +25,34 @@ async function boot() {
 
   // ───── โหมดไฟ
   const MODES = [
-    { n: 'ไฟขาวเต็มห้อง', hemi: 1.45, sun: 1.75, env: .55, bulb: 1, beam: .1, wash: 0, led: 1, exp: 1 },
-    { n: 'ไฟโชว์', hemi: .16, sun: .06, env: .09, bulb: .12, beam: .55, wash: 230, led: .95, exp: 1.1 },
-    { n: 'ไฟสปอตไลต์', hemi: .06, sun: .02, env: .035, bulb: .03, beam: .4, wash: 330, led: .28, exp: 1.1 },
+    { n: 'ไฟขาวเต็มห้อง', hemi: 1.4, sun: 1.7, env: .55, bulb: 1, beam: .13, wash: 0, led: 1, exp: 1, up: .16, halo: .1, fog: .82 },
+    { n: 'ไฟโชว์', hemi: .13, sun: .05, env: .09, bulb: .16, beam: .6, wash: 420, led: 1, exp: 1.1, up: .55, halo: .2, fog: .03 },
+    { n: 'ไฟทองอบอุ่น', hemi: .12, sun: .08, env: .09, bulb: .55, beam: .42, wash: 480, led: .62, exp: 1.1, up: .5, halo: .16, fog: .03 },
   ];
   let mode = 0; const L = { ...MODES[0] };
-  const HUES = [.93, .13, .58, .78, .47, .05].map(h => new THREE.Color().setHSL(h, .95, .55)), WARM = new THREE.Color('#ffe9c4'), tmpC = new THREE.Color();
-  const WASH = [['#ff4fa0', '#ffd34a', '#36a0ff'], ['#fff0d6', '#fff0d6', '#fff0d6']].map(a => a.map(c => new THREE.Color(c)));
+  const HUES = [.93, .13, .58, .78, .5, .04].map(h => new THREE.Color().setHSL(h, .95, .55)), WARM = new THREE.Color('#ffe9c4'), GOLD = new THREE.Color('#ffc56a'), BLUE = new THREE.Color('#58b6ff'), tmpC = new THREE.Color();
+  const WASH = [['#ff4fa0', '#ffd34a', '#36a0ff'], ['#ffc36b', '#fff0d6', '#ffc36b']].map(a => a.map(c => new THREE.Color(c))), FOG = new THREE.Color('#e9e4dc');
   function setMode(m) { mode = m; toast(MODES[m].n); }
 
   // ───── ผู้เล่น
-  const P = { x: 0, y: 0, z: 7.4, yaw: 0, pitch: .02, bob: 0 }, EYE = 1.62;
-  let state = 'menu', shot = -1, playing = null; // menu | walk | shot | play
+  const P = { x: 0, y: 0, z: 13, yaw: 0, pitch: .1, bob: 0 }, EYE = 1.62;
+  let state = 'menu', shot = -1; // menu | walk | shot
   const ground = (x, z, y) => colliders.reduce((h, c) => x > c.x0 - .12 && x < c.x1 + .12 && z > c.z0 - .12 && z < c.z1 + .12 && c.top <= y + .46 ? Math.max(h, c.top) : h, 0);
   const RAD = .32;
   const free = (x, z, y) => {
-    if (z > 34.4 || z < -23 || Math.abs(x) > 25.6) return false;
-    if (z < -9.6 && Math.abs(x) > 14.9) return false;
+    if (z > HALL.back - .8 || z < HALL.rear + 1 || Math.abs(x) > HALL.hw - .8) return false;
+    if (z < HALL.front + .4 && Math.abs(x) > HALL.ow - .8) return false;
     return !colliders.some(c => c.top > y + .46 && x > c.x0 - RAD && x < c.x1 + RAD && z > c.z0 - RAD && z < c.z1 + RAD);
   };
   const SHOTS = [
-    { n: 'กลางฮอลล์', p: [0, 4.2, 15], t: [0, 4.6, -20], f: 62 },
-    { n: 'หน้าเวที', p: [-5.6, 1.9, -3.2], t: [2.5, 3.6, -20], f: 68 },
-    { n: 'บนเวทีมองผู้ชม', p: [0, 3.6, -19.4], t: [0, 2.2, 10], f: 70 },
-    { n: 'มุมสูง', p: [-19, 12.6, 20], t: [2, 1.5, -13], f: 58 },
-    { n: 'ถ้วยรางวัล', p: [14.4, 1.5, 6.5], t: [19.6, 1.75, 3.5], f: 58 },
+    { n: 'กลางฮอลล์', p: [0, 6.5, 21], t: [0, 7.4, -34], f: 62 },
+    { n: 'หน้าเวที', p: [-10, 2.3, -4], t: [4, 7.2, -34], f: 70 },
+    { n: 'กลางเวที', p: [6, 6, -17.5], t: [-2, 6, -34], f: 72 },
+    { n: 'บนเวทีมองผู้ชม', p: [0, 4.6, -30], t: [0, 6.4, 20], f: 72 },
+    { n: 'มุมสูงทั้งฮอลล์', p: [-33, 19, 40], t: [2, 3, -18], f: 62 },
+    { n: 'ถ้วยรางวัล', p: [24.6, 2.3, 7], t: [31.4, 2.6, 2.9], f: 66 },
   ];
-  const cp = new THREE.Vector3(), cq = new THREE.Quaternion(), m4 = new THREE.Matrix4(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3(), cp = new THREE.Vector3(), cq = new THREE.Quaternion(), m4 = new THREE.Matrix4(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const look = (p, t, u) => { v1.set(...p); v2.set(...t); m4.lookAt(v1, v2, u || up); cp.copy(v1); cq.setFromRotationMatrix(m4); };
   let snap = 1;
   const go = (s) => { state = s; snap = 0; };
@@ -66,101 +66,57 @@ async function boot() {
   $('bMusic').onclick = () => { if (A.playing()) { A.stopMusic(); toast('หยุดเพลง'); } else { A.playMusic(onNote); toast('เปิดเพลงโปงลาง'); } musicUI(); };
   $('bCam').onclick = () => { shot = (shot + 1) % SHOTS.length; go('shot'); show(); toast(SHOTS[shot].n); };
   $('bWalk').onclick = () => { go('walk'); show(); };
-  $('act').onclick = () => near && enterPlay(near);
-  $('exit').onclick = leave;
-  $('guide').onclick = () => lesson ? endLesson(false) : startLesson();
-  $('again').onclick = () => { $('result').hidden = true; startLesson(); };
-  $('done').onclick = () => { $('result').hidden = true; leave(); };
-
-  function enterPlay(pl) { A.start(); playing = pl; go('play'); show(); A.stopMusic(); musicUI(); toast('แตะลูกโปงลางเพื่อตี'); }
-  function leave() { endLesson(false); $('result').hidden = true; playing = null; go('walk'); show(); }
+  $('bFx').onclick = () => { A.start(); effects(); };
   window.goBack = () => { // ปุ่มย้อนกลับของ Android
-    if (state === 'play') { leave(); return true; }
     if (state === 'shot') { go('walk'); show(); return true; }
     return false;
   };
   window.appPause = () => A.suspend(); window.appResume = () => A.resume();
   document.addEventListener('visibilitychange', () => document.hidden ? A.suspend() : A.resume());
 
-  // ───── ตี + ฝึกตามลาย
-  function strike(pl, i, v = 1) { const b = pl.bars[i]; b.v = v; A.bar(i, v); burst(b.m.position); }
-  function onNote(kind, n) {
-    if (kind === 'bar') { const b = ponglangs[n % 2 ? 1 : 0].bars[n]; b.v = 1; if (mode) burst(b.m.position); pulse = 1; }
-    else instruments.filter(o => o.kind === 'drum' && o.index === n).forEach(o => { if (!n) pulse = 1.4; o.p = 1; });
-  }
-  let pulse = 0, lesson = null;
-  const SEQ = A.TUNE.filter(n => n >= 0).slice(0, 38);
-  function startLesson() { lesson = { i: 0, ok: 0, miss: 0, t0: 0 }; $('guide').textContent = 'เลิกฝึก'; $('prog').hidden = false; prog(); toast('ตีลูกที่เรืองแสง'); }
-  function prog() { $('bar').style.width = lesson.i / SEQ.length * 100 + '%'; $('cnt').textContent = `${lesson.i} / ${SEQ.length}`; }
-  function endLesson(win) {
-    if (!lesson) return; const l = lesson; lesson = null; $('guide').textContent = 'ฝึกตามลาย'; $('prog').hidden = true;
-    if (!win) return;
-    const acc = Math.round(100 * l.ok / (l.ok + l.miss)), sec = (performance.now() - l.t0) / 1000, score = Math.round(acc * 8 + clamp(26 - sec, 0, 16) / 16 * 200), best = store.best;
-    if (score > best) store.best = score;
-    $('rTitle').textContent = score >= 850 ? 'รางวัลชนะเลิศ' : score >= 650 ? 'รองชนะเลิศ' : 'รางวัลชมเชย';
-    $('rScore').textContent = score; $('rInfo').textContent = `ตีแม่น ${acc}% ใช้เวลา ${sec.toFixed(1)} วินาที ${score > best ? 'สถิติใหม่' : 'สถิติเดิม ' + best}`;
-    $('result').hidden = false; A.cheer(); confetti(); setMode(1);
-  }
-  function playBar(i) {
-    strike(playing, i);
-    if (!lesson) return; if (!lesson.t0) lesson.t0 = performance.now();
-    if (i === SEQ[lesson.i]) { lesson.ok++; lesson.i++; if (lesson.i >= SEQ.length) return endLesson(true); } else lesson.miss++;
-    prog();
-  }
+  let pulse = 0; const onNote = (kind, n) => { if (kind === 'drum' && !n) pulse = 1.4; };
 
-  // ───── อนุภาค: ประกายเวลาตี + กระดาษสี
-  const NP = 420, pg = new THREE.BufferGeometry(), pp = new Float32Array(NP * 3).fill(-50), pc = new Float32Array(NP * 3), pv = Array.from({ length: NP }, () => ({ l: 0 })); let pi = 0;
+  // ───── อนุภาค: พลุน้ำพุ + กระดาษสี + ควัน
+  const NP = 1500, pg = new THREE.BufferGeometry(), pp = new Float32Array(NP * 3).fill(-50), pc = new Float32Array(NP * 3), pv = Array.from({ length: NP }, () => ({ l: 0 })); let pi = 0;
   pg.setAttribute('position', new THREE.BufferAttribute(pp, 3)); pg.setAttribute('color', new THREE.BufferAttribute(pc, 3));
-  const pts = new THREE.Points(pg, new THREE.PointsMaterial({ map: W.glowT, size: .11, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })); pts.frustumCulled = false; scene.add(pts);
+  const pts = new THREE.Points(pg, new THREE.PointsMaterial({ map: W.glowT, size: .62, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })); pts.frustumCulled = false; scene.add(pts);
   function part(x, y, z, vx, vy, vz, l, c, g) { const k = pi = (pi + 1) % NP; pp.set([x, y, z], k * 3); pc.set([c.r, c.g, c.b], k * 3); Object.assign(pv[k], { vx, vy, vz, l, g }); }
   const r2 = s => (Math.random() - .5) * s;
-  function burst(p) { for (let i = 0; i < 6; i++) part(p.x + r2(.1), p.y + .06, p.z + r2(.3), r2(.9), .5 + Math.random(), r2(.9), .5, WARM, 2.5); }
-  const CN = 260, conf = new THREE.InstancedMesh(new THREE.PlaneGeometry(.09, .055), new THREE.MeshBasicMaterial({ side: 2, toneMapped: false }), CN), cs = []; conf.frustumCulled = false; conf.visible = false; scene.add(conf);
+  const CN = 700, conf = new THREE.InstancedMesh(new THREE.PlaneGeometry(.17, .1), new THREE.MeshBasicMaterial({ side: 2, toneMapped: false }), CN), cs = []; conf.frustumCulled = false; conf.visible = false; scene.add(conf);
   const dummy = new THREE.Object3D(); let confT = 0;
-  function confetti() { const c = ['#ffd42e', '#ffffff', '#2b8be8', '#ff5c8a', '#46c46a']; for (let i = 0; i < CN; i++) { cs[i] = { x: playing.x + r2(9), y: 5 + Math.random() * 5, z: playing.z + r2(8), s: .8 + Math.random(), a: Math.random() * 7 }; conf.setColorAt(i, tmpC.set(c[i % 5])); } conf.instanceColor.needsUpdate = true; conf.visible = true; confT = 9; }
+  let fxT = 0; const JET = [-14, -8.5, -3, 3, 8.5, 14];
+  function effects() {
+    fxT = 5.5; A.whoosh(); toast('ยิงเอฟเฟกต์'); if (mode === 0) setMode(1);
+    const c = ['#ffd42e', '#ffffff', '#2b8be8', '#ff5c8a', '#46c46a'];
+    for (let i = 0; i < CN; i++) { cs[i] = { x: r2(42), y: 9 + Math.random() * 14, z: -24 + r2(18) + Math.random() * 14, s: 1.3 + Math.random() * 1.2, a: Math.random() * 7 }; conf.setColorAt(i, tmpC.set(c[i % 5])); }
+    conf.instanceColor.needsUpdate = true; conf.visible = true; confT = 16;
+  }
+  const SM = 46, smoke = []; const smokeM = new THREE.SpriteMaterial({ map: W.glowT, color: '#b9d4ff', transparent: true, opacity: 0, depthWrite: false });
+  for (let i = 0; i < SM; i++) { const s = new THREE.Sprite(smokeM); s.userData = { x: r2(44), z: -24 + r2(17), k: Math.random() * 7 }; s.scale.set(9, 2.6, 1); s.visible = false; scene.add(s); smoke.push(s); }
 
   // ───── สัมผัส
-  const ray = new THREE.Raycaster(), nd = new THREE.Vector2(), touches = new Map(), mv = { x: 0, y: 0 }; const view = $('view');
-  const aim = e => { nd.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(nd, cam); };
+  const touches = new Map(), mv = { x: 0, y: 0 }, view = $('view');
   view.addEventListener('pointerdown', e => {
     A.start(); try { view.setPointerCapture(e.pointerId); } catch {}
-    if (state === 'play') { hitBar(e, touches, -1); return; }
     if (state !== 'walk' && state !== 'shot') return;
     const left = e.clientX < innerWidth * .42 && e.pointerType !== 'mouse' && ![...touches.values()].some(t => t.k === 'move');
     touches.set(e.pointerId, { k: left ? 'move' : 'look', x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
     if (left) { const s = $('stick'); s.style.left = e.clientX + 'px'; s.style.top = e.clientY + 'px'; s.classList.add('on'); }
   });
-  function hitBar(e, map, prev) {
-    aim(e); let i = -1; const h = ray.intersectObjects(playing.bars.map(b => b.m), false)[0]; if (h) i = h.object.userData.bar;
-    else { // เผื่อนิ้วแตะระหว่างลูก: เลือกลูกที่ใกล้ที่สุดบนจอ
-      let bd = 26; playing.bars.forEach((b, k) => { const w = .5 - k * .022, a = v1.copy(b.m.position).setZ(playing.z - w).project(cam), ax = (a.x + 1) * innerWidth / 2, ay = (1 - a.y) * innerHeight / 2, c = v2.copy(b.m.position).setZ(playing.z + w).project(cam), cx = (c.x + 1) * innerWidth / 2, cy = (1 - c.y) * innerHeight / 2; const t = clamp(((e.clientX - ax) * (cx - ax) + (e.clientY - ay) * (cy - ay)) / ((cx - ax) ** 2 + (cy - ay) ** 2), 0, 1), d = Math.hypot(e.clientX - lerp(ax, cx, t), e.clientY - lerp(ay, cy, t)); if (d < bd) { bd = d; i = k; } });
-    }
-    if (i >= 0 && i !== prev) playBar(i); touches.set(e.pointerId, { k: 'play', bar: i });
-  }
   view.addEventListener('pointermove', e => {
     const t = touches.get(e.pointerId); if (!t) return;
-    if (t.k === 'play') { if (!lesson && state === 'play') hitBar(e, touches, t.bar); return; } // รูดลูกได้ตอนเล่นอิสระ
     if (t.k === 'move') { const dx = e.clientX - t.sx, dy = e.clientY - t.sy, d = Math.hypot(dx, dy), k = d > 52 ? 52 / d : 1; mv.x = dx * k / 52; mv.y = dy * k / 52; $('knob').style.transform = `translate(${dx * k}px,${dy * k}px)`; if (d > 12 && state === 'shot') { go('walk'); show(); } }
     else { if (state === 'walk') { P.yaw -= (e.clientX - t.x) * .0052; P.pitch = clamp(P.pitch - (e.clientY - t.y) * .0042, -1.25, 1.25); } t.x = e.clientX; t.y = e.clientY; }
   });
   const end = e => {
     const t = touches.get(e.pointerId); touches.delete(e.pointerId); if (!t) return;
     if (t.k === 'move') { mv.x = mv.y = 0; $('stick').classList.remove('on'); $('knob').style.transform = ''; }
-    if (t.k !== 'play' && e.type === 'pointerup' && performance.now() - t.t < 350 && Math.hypot(e.clientX - t.sx, e.clientY - t.sy) < 12) tap(e);
   };
   view.addEventListener('pointerup', end); view.addEventListener('pointercancel', end);
-  let hc = 0;
-  function tap(e) {
-    aim(e); const h = ray.intersectObjects(instruments.map(o => o.hit), false)[0]; if (!h || h.distance > 14) return;
-    const o = h.object.userData.inst; burst(h.point); hc++;
-    if (o.kind === 'ponglang') { const b = ray.intersectObjects(ponglangs[o.index].bars.map(b => b.m), false)[0]; strike(ponglangs[o.index], b ? b.object.userData.bar : [5, 6, 8, 10][hc % 4]); }
-    if (o.kind === 'drum') A.drum(o.index); if (o.kind === 'chap') A.chap(1.4, 0, true); if (o.kind === 'phin') [0, 1, 2].forEach(k => A.phin([5, 6, 7, 8, 9][(hc + k) % 5] - o.index, 1, A.now() + k * .11));
-    if (o.kind === 'khaen') A.khaen([[0, 3, 5, 8], [1, 4, 6, 9]][o.index], 1.1, 1.3); if (o.kind === 'wot') [8, 9, 10].forEach((n, k) => A.wot(n - hc % 3, 1, A.now() + k * .13)); if (o.kind === 'hai') A.hai([0, 1, 3, 5][o.index], 1.1);
-  }
   const keys = {}; addEventListener('keydown', e => { keys[e.code] = 1; if (e.code === 'Escape') window.goBack(); }); addEventListener('keyup', e => { keys[e.code] = 0; });
 
   // ───── ลูปหลัก
-  let last = performance.now(), T = 0, near = null, slow = 0, frames = 0, acc = 0;
+  let last = performance.now(), T = 0, slow = 0, frames = 0, acc = 0;
   function frame(nowT) {
     requestAnimationFrame(frame);
     const raw = (nowT - last) / 1000; last = nowT; const dt = Math.min(raw, .05); if (dt <= 0) return; T += dt;
@@ -169,46 +125,50 @@ async function boot() {
     if (state === 'walk') {
       let x = mv.x + (keys.KeyD || 0) - (keys.KeyA || 0), z = mv.y + (keys.KeyS || 0) - (keys.KeyW || 0); const d = Math.hypot(x, z);
       if (d > .08) {
-        if (d > 1) { x /= d; z /= d; } const sp = 4.3 * dt, s = Math.sin(P.yaw), c = Math.cos(P.yaw), dx = (x * c + z * s) * sp, dz = (z * c - x * s) * sp;
+        if (d > 1) { x /= d; z /= d; } const sp = (4 + 3.5 * Math.max(0, Math.min(1, d) - .7) / .3) * dt, s = Math.sin(P.yaw), c = Math.cos(P.yaw), dx = (x * c + z * s) * sp, dz = (z * c - x * s) * sp;
         if (free(P.x + dx, P.z, P.y)) P.x += dx; if (free(P.x, P.z + dz, P.y)) P.z += dz; P.bob += dt * 9 * Math.min(1, d);
       }
       const g = ground(P.x, P.z, P.y); P.y += (g - P.y) * Math.min(1, dt * 11);
       cp.set(P.x, P.y + EYE + Math.sin(P.bob) * .022, P.z); cq.setFromEuler(new THREE.Euler(P.pitch, P.yaw, 0, 'YXZ'));
-      near = P.y > TOP - .2 ? ponglangs.filter(p => Math.hypot(p.x - P.x, p.z - P.z) < 2.1).sort((a, b) => Math.abs(a.x - P.x) - Math.abs(b.x - P.x))[0] || null : null;
-    } else near = null;
-    $('act').hidden = !near;
-    let fov = 62;
-    if (state === 'menu') { const a = Math.sin(T * .12) * .42; look([Math.sin(a) * 19, 4.6, -12 + Math.cos(a) * 21], [0, 4.1, -14]); }
+    }
+    let fov = 56;
+    if (state === 'menu') { const a = Math.sin(T * .12) * .42; look([Math.sin(a) * 30, 5.6, -20 + Math.cos(a) * 36], [0, 6.6, -25]); }
     if (state === 'shot') { const s = SHOTS[shot], w = Math.sin(T * .22); look([s.p[0] + w * .6, s.p[1], s.p[2]], s.t); fov = s.f; }
-    if (state === 'play') { look([playing.x - .02, TOP + 2.35, playing.z - 1.12], [playing.x - .02, TOP + 1.12, playing.z + .04], new THREE.Vector3(-.2, 1, 0)); fov = clamp(88 / cam.aspect, 41, 64); }
     snap = Math.min(1, snap + dt * 1.1); const k = snap >= 1 ? 1 : 1 - Math.exp(-dt * (3 + snap * snap * 16));
     cam.position.lerp(cp, k); cam.quaternion.slerp(cq, k); if (Math.abs(cam.fov - fov) > .05) { cam.fov = lerp(cam.fov, fov, k); cam.updateProjectionMatrix(); }
 
-    // ลูกโปงลางเด้ง
-    pulse *= Math.exp(-dt * 6);
-    ponglangs.forEach(pl => pl.bars.forEach((b, i) => {
-      b.v *= Math.exp(-dt * 7); const h = lesson && pl === playing && SEQ[lesson.i] === i ? .55 + .35 * Math.sin(T * 9) : 0; b.hint = lerp(b.hint, h, Math.min(1, dt * 16));
-      b.m.position.y = b.y - Math.sin(b.v * 9) * .018 * b.v; b.m.material.emissive.setRGB(b.v * .55 + b.hint * .95, b.v * .3 + b.hint * .68, b.hint * .08);
-    }));
+    pulse *= Math.exp(-dt * 6); U.t.value = T;
     // ไฟ
     const M = MODES[mode], q = 1 - Math.exp(-dt * 3.5); for (const n in L) if (n !== 'n') L[n] = lerp(L[n], M[n], q);
     W.hemi.intensity = L.hemi; W.sun.intensity = L.sun; scene.environmentIntensity = L.env; R.toneMappingExposure = L.exp;
-    W.bulbGlow.opacity = L.bulb * .8; W.bulb.color.setRGB(1, .93, .78).multiplyScalar(.25 + L.bulb * .9); W.headGlow.opacity = .3 + L.beam; W.bright.forEach(m => m.color.setScalar(L.led));
-    W.washes.forEach((s, i) => { s.intensity = L.wash * (mode === 1 ? .75 + pulse * .5 + .2 * Math.sin(T * 1.3 + i * 2) : i === 1 ? 1 : .12); s.color.lerp(WASH[mode === 2 ? 1 : 0][i], q); });
-    const beat = Math.floor(T / 2.4);
-    W.beams.forEach(({ b, m, i, back }) => {
-      const sh = mode === 1, w = sh ? 1 : 0, ph = i * .8;
-      const rz = mode === 2 ? b.position.x * -.055 : Math.sin(T * .7 * w + ph) * (sh ? .55 : .12), rx = mode === 2 ? .1 : sh ? (back ? -.55 : -.2) + Math.sin(T * .9 + ph * 1.7) * .35 : back ? -.25 : .1;
+    W.bulbGlow.opacity = L.bulb * .7; W.starGlow.opacity = L.bulb * .6; W.bulb.color.setRGB(1, .93, .78).multiplyScalar(.25 + L.bulb * .9); W.headGlow.opacity = .25 + L.beam; W.bright.forEach(m => m.color.setScalar(L.led)); W.roofBack.color.setScalar(L.led * .72);
+    U.led.value = L.led; W.halo.material.opacity = L.halo * (1 + pulse * .25); scene.fog.color.copy(FOG).multiplyScalar(L.fog);
+    const beat = Math.floor(T / 2.4), show = mode === 1, gold = mode === 2;
+    U.upA.value = L.up * (show ? 1 + pulse * .4 : 1); U.up.value.lerp(show ? HUES[[2, 3, 0, 2, 4][beat % 5]] : GOLD, q * .6); U.strip.value.lerp(show ? HUES[(beat + 2) % 6] : gold ? GOLD : BLUE, q); W.stripG.color.setRGB(1, .8, .34).multiplyScalar(.85 + pulse * .3);
+    W.washes.forEach((s, i) => { s.intensity = L.wash * (show ? .75 + pulse * .5 + .2 * Math.sin(T * 1.3 + i * 2) : .8); s.color.lerp(WASH[gold ? 1 : 0][i], q); });
+    W.beams.forEach(({ b, m, i, kind }) => {
+      const ph = i * .8, x = b.position.x, up = kind === 'up'; let rx, rz;
+      if (up) { rx = Math.PI - .3 + (show ? Math.sin(T * .8 + ph) * .3 : 0); rz = -Math.sign(x) * (.35 + (show ? Math.sin(T * .6 + ph) * .3 : 0)) * -1; }
+      else if (show) { rz = Math.sin(T * .7 + ph) * .55; rx = (kind === 'back' ? -.62 : .22) + Math.sin(T * .9 + ph * 1.7) * .32; }
+      else if (gold) { rz = x * -.026; rx = kind === 'back' ? -.12 : .28; }
+      else { rz = Math.sin(T * .1 + ph) * .1; rx = kind === 'back' ? -.12 : .16; }
       b.rotation.x = lerp(b.rotation.x, rx, q); b.rotation.z = lerp(b.rotation.z, rz, q);
-      m.uniforms.c.value.lerp(sh ? HUES[(i + beat) % 6] : WARM, q); m.uniforms.a.value = L.beam * (sh ? .75 + pulse * .6 : mode === 2 ? (i > 1 && i < 6 ? 1 : .15) : 1);
+      const c = m.uniforms.c.value.lerp(show ? HUES[(i + beat) % 6] : gold ? GOLD : WARM, q), a = m.uniforms.a.value = L.beam * (show ? .75 + pulse * .6 : 1) * (up && !show ? .5 : 1);
+      // วงแสงตกพื้น
+      dir.set(0, -1, 0).applyQuaternion(b.quaternion); let y = TOP, t = dir.y < -.1 ? (y - b.position.y) / dir.y : 0; let hx = x + dir.x * t, hz = b.position.z + dir.z * t;
+      if (t && (Math.abs(hx) > STAGE.hw || hz > STAGE.z1)) { y = 0; t = -b.position.y / dir.y; hx = x + dir.x * t; hz = b.position.z + dir.z * t; }
+      const ok = t > 0 && hz > -33.5; dummy.position.set(hx, y + .035 + i * .0015, hz); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(ok ? 6.5 : .0001); dummy.updateMatrix(); W.pools.setMatrixAt(i, dummy.matrix); W.pools.setColorAt(i, tmpC.copy(c).multiplyScalar(a * (mode ? .75 : .35)));
     });
+    W.pools.instanceMatrix.needsUpdate = true; W.pools.instanceColor.needsUpdate = true; dummy.scale.setScalar(1);
+    if (fxT > 0) { fxT -= dt; const n = Math.min(6, Math.ceil(dt * 120)); JET.forEach(x => { for (let k = 0; k < n; k++) part(x + r2(.1), TOP + .1, STAGE.z1 - .9, r2(1.7), 9 + Math.random() * 3.5, r2(1.7), .9 + Math.random() * .7, k % 2 ? WARM : GOLD, 9.8); }); }
+    const so = fxT > 0 || show ? (fxT > 0 ? .3 : .1) : 0; smokeM.opacity = lerp(smokeM.opacity, so, q * .5); smoke.forEach(s => { s.visible = smokeM.opacity > .004; const u = s.userData; s.position.set(u.x + Math.sin(T * .2 + u.k) * 3, TOP + .75 + Math.sin(T * .35 + u.k * 2) * .25, u.z); });
     // อนุภาค
-    for (let i = 0; i < NP; i++) { const p = pv[i]; if (p.l <= 0) continue; p.l -= dt; if (p.l <= 0) { pp[i * 3 + 1] = -50; continue; } pp[i * 3] += p.vx * dt; pp[i * 3 + 1] += p.vy * dt; pp[i * 3 + 2] += p.vz * dt; p.vy -= p.g * dt; } pg.attributes.position.needsUpdate = true;
-    if (confT > 0) { confT -= dt; for (let i = 0; i < CN; i++) { const c = cs[i]; if (c.y > TOP + .02) { c.y = Math.max(TOP + .02, c.y - c.s * dt); c.a += dt * 4; } dummy.position.set(c.x + Math.sin(c.a) * .15, c.y, c.z); dummy.rotation.set(c.y > TOP + .03 ? c.a : -Math.PI / 2, c.a * .7, 0); dummy.updateMatrix(); conf.setMatrixAt(i, dummy.matrix); } conf.instanceMatrix.needsUpdate = true; if (confT <= 0) conf.visible = false; }
+    for (let i = 0; i < NP; i++) { const p = pv[i]; if (p.l <= 0) continue; p.l -= dt; if (p.l <= 0) { pp[i * 3 + 1] = -50; continue; } pp[i * 3] += p.vx * dt; pp[i * 3 + 1] += p.vy * dt; pp[i * 3 + 2] += p.vz * dt; p.vy -= p.g * dt; } pg.attributes.position.needsUpdate = pg.attributes.color.needsUpdate = true;
+    if (confT > 0) { confT -= dt; for (let i = 0; i < CN; i++) { const c = cs[i]; const fl = c.z < STAGE.z1 ? TOP + .02 : .02; if (c.y > fl) { c.y = Math.max(fl, c.y - c.s * dt); c.a += dt * 4; } dummy.position.set(c.x + Math.sin(c.a) * .15, c.y, c.z); dummy.rotation.set(c.y > fl + .01 ? c.a : -Math.PI / 2, c.a * .7, 0); dummy.updateMatrix(); conf.setMatrixAt(i, dummy.matrix); } conf.instanceMatrix.needsUpdate = true; if (confT <= 0) conf.visible = false; }
     R.render(scene, cam);
   }
   show(); snap = 1; $('load').remove(); $('enter').disabled = false;
   requestAnimationFrame(t => { last = t - 16; frame(t); });
-  window.__dbg = { settle() { Object.assign(L, MODES[mode]); snap = 1; }, P, R, cam, ponglangs, SEQ, setMode, free, ground, get state() { return state; }, get near() { return near; }, get lesson() { return lesson; } };
+  window.__dbg = { settle() { Object.assign(L, MODES[mode]); snap = 1; }, P, R, cam, setMode, free, ground, effects, get fx() { return { fxT, live: pv.filter(p => p.l > 0).length, y: Math.max(...pp.filter((_, i) => i % 3 === 1)), T }; }, get state() { return state; } };
 }
 boot().catch(e => { $('hint').textContent = 'เปิดเกมไม่สำเร็จ: ' + e.message; console.error(e); });

@@ -108,35 +108,66 @@ function flower(g, x, y, r, col = '#fff7da') {
   }
   g.fillStyle = '#f4b81c'; g.beginPath(); g.arc(x, y, r * .26, 0, 7); g.fill();
 }
-// โปงลางตกแต่งป้าย
-function miniPonglang(g, x, y, s, rot) {
-  g.save(); g.translate(x, y); g.rotate(rot);
-  for (let i = 0; i < 11; i++) {
-    const w = s * (1 - i * .055), yy = i * s * .17;
-    g.fillStyle = i % 2 ? '#f3b62c' : '#ffd45a';
-    g.strokeStyle = '#8a5200'; g.lineWidth = s * .02;
-    g.beginPath(); g.rect(-w / 2, yy, w, s * .125); g.fill(); g.stroke();
-  }
+// ดอกบัวทองลายไทย
+function lotus(g, x, y, r) {
+  g.save(); g.translate(x, y);
+  const petal = (a, l, w, c1, c2) => { g.save(); g.rotate(a); const q = g.createLinearGradient(0, 0, 0, -l); q.addColorStop(0, c1); q.addColorStop(1, c2); g.fillStyle = q; g.strokeStyle = '#fff3b8'; g.lineWidth = r * .018; g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(-w, -l * .3, -w * .8, -l * .72, 0, -l); g.bezierCurveTo(w * .8, -l * .72, w, -l * .3, 0, 0); g.fill(); g.stroke(); g.restore(); };
+  for (let i = -4; i <= 4; i++) petal(i * .36, r * (1 - Math.abs(i) * .035), r * .26, '#b06a00', '#ffd45a');
+  for (let i = -3; i <= 3; i++) petal(i * .33, r * .76, r * .22, '#d98b0a', '#ffe58a');
+  for (let i = -2; i <= 2; i++) petal(i * .3, r * .52, r * .17, '#f0a81c', '#fff6c4');
+  [-1, 1].forEach(d => { g.strokeStyle = '#ffd45a'; g.lineCap = 'round'; for (let k = 0; k < 3; k++) { g.lineWidth = r * (.06 - k * .014); g.beginPath(); g.moveTo(d * r * .15, r * .06 + k * r * .1); g.bezierCurveTo(d * r * .7, r * (.25 + k * .1), d * r * (1.2 - k * .2), r * .1, d * r * (1.05 - k * .2), -r * .12 + k * r * .1); g.stroke(); } });
   g.restore();
 }
 
 export function ledWall() {
-  const W = 4096, H = 1228, [c, g] = canvas(W, H);
+  const W = 4096, H = 1536, [c, g] = canvas(W, H);
   blueField(g, W, H);
-  g.fillStyle = 'rgba(4,32,98,.6)'; g.fillRect(0, 0, W, 150); g.fillRect(0, H - 150, W, 150);
-  khit(g, 0, 75, W, 122, 'rgba(210,232,255,.82)'); khit(g, 0, H - 75, W, 122, 'rgba(210,232,255,.82)');
-  g.fillStyle = '#f7c93b'; g.fillRect(0, 150, W, 7); g.fillRect(0, H - 157, W, 7);
-  miniPonglang(g, 560, 390, 390, .42); miniPonglang(g, W - 560, 390, 390, -.42);
-  flower(g, 330, 850, 80); flower(g, 450, 920, 55); flower(g, W - 330, 850, 80); flower(g, W - 450, 920, 55);
-  text(g, 'กรมพลศึกษา', W / 2, 290, 88, { w: 500, fill: '#dff0ff' });
-  text(g, 'การประกวดดนตรีพื้นบ้าน', W / 2, 455, 150, { stroke: '#062a72', glow: '#49b2ff' });
-  text(g, 'วงโปงลาง', W / 2, 775, 340, { gold: 1, stroke: '#062a72', glow: '#7fd0ff', sw: .13 });
-  text(g, 'ชิงถ้วยพระราชทานฯ', W / 2, 965, 138, { stroke: '#062a72', glow: '#49b2ff' });
+  // รัศมีหลังชื่อ
+  g.save(); g.translate(W / 2, 760); g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 48; i++) { g.rotate(Math.PI / 24); const q = g.createLinearGradient(0, 0, 0, -1500); q.addColorStop(0, 'rgba(120,200,255,.2)'); q.addColorStop(1, 'rgba(120,200,255,0)'); g.fillStyle = q; g.beginPath(); g.moveTo(0, 0); g.lineTo(-46, -1500); g.lineTo(46, -1500); g.fill(); }
+  g.restore();
+  g.fillStyle = 'rgba(4,32,98,.65)'; g.fillRect(0, 0, W, 170); g.fillRect(0, H - 170, W, 170);
+  khit(g, 0, 85, W, 140, 'rgba(255,224,130,.92)'); khit(g, 0, H - 85, W, 140, 'rgba(255,224,130,.92)');
+  g.fillStyle = '#f7c93b'; g.fillRect(0, 170, W, 8); g.fillRect(0, H - 178, W, 8);
+  lotus(g, 520, 960, 380); lotus(g, W - 520, 960, 380);
+  [[230, 420, 60], [360, 330, 40], [830, 1170, 52], [210, 1190, 56]].forEach(([x, y, r]) => { flower(g, x, y, r); flower(g, W - x, y, r); });
+  text(g, 'กรมพลศึกษา', W / 2, 350, 110, { w: 500, fill: '#dff0ff' });
+  text(g, 'การประกวดดนตรีพื้นบ้าน', W / 2, 550, 184, { stroke: '#062a72', glow: '#49b2ff' });
+  text(g, 'วงโปงลาง', W / 2, 965, 440, { gold: 1, stroke: '#062a72', glow: '#7fd0ff', sw: .13 });
+  text(g, 'ชิงถ้วยพระราชทานฯ', W / 2, 1215, 176, { stroke: '#062a72', glow: '#49b2ff' });
+  return tex(c);
+}
+export function sideScreen() {
+  const W = 1024, H = 1024, [c, g] = canvas(W, H); blueField(g, W, H);
+  khit(g, 0, 62, W, 102, 'rgba(255,224,130,.9)'); khit(g, 0, H - 62, W, 102, 'rgba(255,224,130,.9)');
+  lotus(g, W / 2, 610, 330); text(g, 'สืบสานวัฒนธรรมอีสาน', W / 2, 850, 84, { gold: 1, stroke: '#062a72' }); return tex(c);
+}
+// ธุงใยแมงมุม: ข้าวหลามตัดพันไหมหลายสี
+export function tung(cols) {
+  const [c, g] = canvas(256, 256); g.translate(128, 128);
+  for (let i = 0; i < 22; i++) { const r = 118 - i * 5.2; g.fillStyle = cols[(i / 3 | 0) % cols.length]; g.beginPath(); g.moveTo(0, -r); g.lineTo(r, 0); g.lineTo(0, r); g.lineTo(-r, 0); g.fill(); g.strokeStyle = 'rgba(0,0,0,.13)'; g.lineWidth = 1; g.stroke(); }
+  g.strokeStyle = '#7a4a1c'; g.lineWidth = 5; g.beginPath(); g.moveTo(-124, 0); g.lineTo(124, 0); g.moveTo(0, -124); g.lineTo(0, 124); g.stroke();
+  [[0, -120], [0, 120], [-120, 0], [120, 0]].forEach(([x, y]) => { g.fillStyle = cols[0]; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill(); });
+  return tex(c);
+}
+export function runner() { // พรมทางเดินลายขิด
+  const [c, g] = canvas(512, 512); g.fillStyle = '#123f96'; g.fillRect(0, 0, 512, 512);
+  g.save(); g.translate(512, 0); g.rotate(Math.PI / 2); khit(g, 0, 62, 512, 84, '#f4c441'); khit(g, 0, 450, 512, 84, '#f4c441'); khit(g, 0, 256, 512, 170, 'rgba(120,180,255,.35)'); g.restore();
+  g.fillStyle = '#f4c441'; g.fillRect(0, 0, 10, 512); g.fillRect(502, 0, 10, 512); return tex(c, 1, 1);
+}
+export function foldTex() {
+  const [c, g] = canvas(8, 128), q = g.createLinearGradient(0, 128, 0, 0);
+  q.addColorStop(0, '#b9afa4'); q.addColorStop(.3, '#e8e2da'); q.addColorStop(1, '#ffffff'); g.fillStyle = q; g.fillRect(0, 0, 8, 128); return tex(c);
+}
+export function star() { // แฉกแสงแบบในรูปถ่ายฮอลล์
+  const [c, g] = canvas(256, 256); g.translate(128, 128); g.globalCompositeOperation = 'lighter';
+  const q = g.createRadialGradient(0, 0, 0, 0, 0, 90); q.addColorStop(0, 'rgba(255,255,255,.9)'); q.addColorStop(.15, 'rgba(255,240,210,.35)'); q.addColorStop(1, 'rgba(255,240,210,0)'); g.fillStyle = q; g.fillRect(-128, -128, 256, 256);
+  for (let i = 0; i < 6; i++) { g.save(); g.rotate(i * Math.PI / 6 + .26); const l = i % 2 ? 80 : 126, a = g.createLinearGradient(-l, 0, l, 0); a.addColorStop(0, 'rgba(255,245,220,0)'); a.addColorStop(.5, 'rgba(255,250,235,.8)'); a.addColorStop(1, 'rgba(255,245,220,0)'); g.fillStyle = a; g.beginPath(); g.moveTo(-l, 0); g.lineTo(0, -2.4); g.lineTo(l, 0); g.lineTo(0, 2.4); g.fill(); g.restore(); }
   return tex(c);
 }
 
 export function templeRoof() {
-  const W = 2048, H = 512, [c, g] = canvas(W, H);
+  const W = 2048, H = 512, [c, g] = canvas(W * 2, H * 2); g.scale(2, 2);
   const wing = (cx, w, y, h, tiers) => {
     for (let t = tiers - 1; t >= 0; t--) {
       const ww = w * (1 - t * .23), yy = y - t * h * .52;
@@ -185,11 +216,11 @@ export function arch(center) {
     g.restore();
     path(74); g.lineWidth = 12; g.strokeStyle = '#f3f8ff'; g.stroke();
   } else {
-    miniPonglang(g, W - 185, 150, 190, -.35);
-    text(g, 'การประกวดดนตรีพื้นบ้าน', W / 2 - 50, 255, 66, { stroke: '#0a3d96', max: 640 });
-    text(g, 'วงโปงลาง', W / 2 - 40, 455, 184, { gold: 1, stroke: '#0a3d96', max: 740 });
-    text(g, 'ชิงถ้วยพระราชทานฯ', W / 2 - 30, 570, 78, { stroke: '#0a3d96' });
-    flower(g, 150, 655, 60); flower(g, 235, 690, 40); flower(g, 860, 660, 52);
+    lotus(g, W / 2, 1180, 300);
+    text(g, 'การประกวดดนตรีพื้นบ้าน', W / 2, 265, 70, { stroke: '#0a3d96', max: 760 });
+    text(g, 'วงโปงลาง', W / 2, 480, 200, { gold: 1, stroke: '#0a3d96', max: 860 });
+    text(g, 'ชิงถ้วยพระราชทานฯ', W / 2, 610, 90, { stroke: '#0a3d96' });
+    flower(g, 130, 740, 60); flower(g, 215, 775, 40); flower(g, 890, 745, 56);
     khit(g, 0, H - 90, W, 114, 'rgba(225,240,255,.75)');
   }
   path(6); g.lineWidth = 16; g.strokeStyle = '#cfe5ff'; g.stroke();
@@ -235,9 +266,4 @@ export function leafTex() {
   for (let i = 0; i < 6; i++) [-1, 1].forEach(d => { g.fillStyle = i % 2 ? '#dcecb0' : '#8fc56a'; g.beginPath(); g.ellipse(d * 34, -60 - i * 28, 30, 6, d * -.6, 0, 7); g.fill(); });
   g.strokeStyle = '#e4f2be'; g.lineWidth = 4; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -240); g.stroke();
   return tex(c);
-}
-export function drumHead() {
-  const [c, g] = canvas(256, 256); g.fillStyle = '#e8d9b8'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(140,100,50,${rnd() * .12})`; g.beginPath(); g.arc(rnd() * 256, rnd() * 256, rnd() * 16, 0, 7); g.fill(); }
-  g.fillStyle = 'rgba(40,24,14,.85)'; g.beginPath(); g.arc(128, 128, 44, 0, 7); g.fill(); return tex(c);
 }

@@ -37,10 +37,9 @@ export function khaen(list, dur = .5, v = 1, t) {
   const l = ctx.createBiquadFilter(); l.type = 'lowpass'; l.frequency.value = 2600; l.connect(g); g.connect(out); g.connect(wet);
   list.forEach(i => { osc(t, FREQ[i], 'sawtooth', l, dur); osc(t, FREQ[i] * 2.004, 'square', l, dur); });
 }
-export function wot(i, v = 1, t) { if (!ctx) return; t = T(t); osc(t, FREQ[i] * 2, 'sine', env(t, .22 * v, .4, .03), .45); noise(t, .06 * v, .3, 'bandpass', FREQ[i] * 2, 6); }
 export function hai(i, v = 1, t) { if (!ctx) return; t = T(t); const f = FREQ[i] / 2; osc(t, f * 1.12, 'triangle', env(t, .65 * v, .55), .6, f); }
 export function chap(v = 1, t, open) { if (!ctx) return; t = T(t); noise(t, .16 * v, open ? .55 : .07, 'highpass', 6500); osc(t, 3150, 'square', env(t, .025 * v, open ? .5 : .06), .5); }
-export function cheer(t) { if (!ctx) return; t = T(t); [5, 6, 8, 10, 11].forEach((n, k) => bar(n, 1, t + k * .09)); chap(1.4, t + .5, 1); drum(0, 1, t + .5); }
+export function whoosh() { if (!ctx) return; const t = ctx.currentTime; noise(t, .35, 1.6, 'highpass', 2400); noise(t, .5, .5, 'lowpass', 240); drum(0, 1.2, t); chap(1.4, t, true); }
 
 // ทำนองแต่งใหม่ในบันไดเสียงลายใหญ่
 export const TUNE = [5,3,5,6,7,6,5,3, 5,3,5,6,8,7,6,5, 8,7,8,9,8,7,6,5, 7,6,5,3,4,3,5,-1, 10,9,8,7,8,9,10,8, 7,8,6,7,5,6,3,5, 2,3,5,3,2,1,0,3, 5,6,7,6,4,3,5,-1];

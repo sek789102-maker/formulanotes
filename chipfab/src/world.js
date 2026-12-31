@@ -3,7 +3,7 @@ import { tr } from './i18n.js';
 import * as T from 'three';
 import { Builder, Dyn, beam, chamfer, merge, mergeDecals } from './geo.js';
 import * as TX from './textures.js';
-import { mats, U, setMode, MODES, luts } from './shade.js';
+import { mats, faceMat, U, setMode, MODES, luts } from './shade.js';
 import { FLOOR, GND } from './dims.js';
 import { template, GLOW, LAMP } from './models.js';
 import { live } from './live.js';
@@ -36,11 +36,19 @@ function pack(L) {
   for (const k in A) { const a = A[k], z = a.itemSize, o = new a.array.constructor(ord.length * z); for (let i = 0, j = 0; i < ord.length; i++) for (let q = 0; q < z; q++) o[j++] = a.array[ord[i] * z + q]; at[k] = new T.BufferAttribute(o, z, a.normalized); }
   return L.map(g => { if (seen.has(g)) return seen.get(g); const n = new T.BufferGeometry(), I = g.index.array, J = new (ord.length < 65535 ? Uint16Array : Uint32Array)(I.length); for (let i = 0; i < I.length; i++) J[i] = map[I[i]]; for (const k in at) n.setAttribute(k, at[k]); n.setIndex(new T.BufferAttribute(J, 1)); n.boundingSphere = g.boundingSphere; n.userData = g.userData; seen.set(g, n); return n; });
 }
-const AX = ['x', 'z', 'y', 'd', 'az', 'el'], CELL = 8, STRIPS = 6, TASKS = STRIPS + 1, _q = new T.Quaternion(), _v = new T.Vector3(), _w = new T.Vector3(), _a = new T.Matrix4(), eqM = (a, b) => a.elements.every((v, i) => Math.abs(v - b.elements[i]) < 1e-6);
+const FACEK = 1.06, SIDES = [[0, 0], [PI / 2, 0], [PI, 0], [-PI / 2, 0], [0, PI / 2], [0, -PI / 2]]; // ภาพรอบตัว: หน้า ซ้าย หลัง ขวา บน ล่าง
+const tiles = (w, h) => new T.WebGLRenderTarget(w, h, { minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false, depthTexture: new T.DepthTexture(w, h, T.UnsignedIntType) });
+const mesh2 = (nx, ny) => {
+  const a = new Float32Array((nx + 1) * (ny + 1) * 3), I = new Uint16Array(nx * ny * 6); let k = 0; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { a[k++] = i; a[k++] = j; a[k++] = 0; } k = 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const p = j * (nx + 1) + i, q = p + nx + 1; I[k++] = p; I[k++] = p + 1; I[k++] = q; I[k++] = q; I[k++] = p + 1; I[k++] = q + 1; }
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(a, 3)); g.setIndex(new T.BufferAttribute(I, 1)); return g;
+};
+const turned = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.dot(b))));
+const LK = ['yaw', 'pitch'], AX = ['x', 'z', 'y', 'd', 'az', 'el'], CELL = 8, LOOK = 24, STRIPS = 6, TASKS = STRIPS + 1, _q = new T.Quaternion(), _v = new T.Vector3(), _w = new T.Vector3(), _a = new T.Matrix4(), _e = new T.Euler(), eqM = (a, b) => a.elements.every((v, i) => Math.abs(v - b.elements[i]) < 1e-6);
 
 export class World {
   constructor(canvas) {
-    const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false }); r.autoClear = false; r.outputColorSpace = T.LinearSRGBColorSpace; r.info.autoReset = false;
+    const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: true }); r.autoClear = false; r.outputColorSpace = T.LinearSRGBColorSpace; r.info.autoReset = false;
     this.cam = new T.PerspectiveCamera(40, 1, .3, 420); this.c = { x: -20, z: 1, y: 1, d: 62, az: 0, el: .8 }; this.g = { ...this.c }; this.time = 0; this.walk = null; this.st = new T.Scene(); this.rf = new T.Scene(); this.rf.scale.y = -1; this.dy = new T.Scene(); for (const s of [this.st, this.rf, this.dy]) { s.updateMatrix(); s.matrixAutoUpdate = false; } /* ของนิ่งไม่ต้องคำนวณตำแหน่งซ้ำทุกเฟรม */ this.m = mats(); for (const k in this.m) this.m[k].name = k; this.mode = 'dusk'; setMode(this.mode); this.mm = new Map();
     this.boxes = []; this.lives = new Map(); this.mm = new Map(); this.carr = new Map(); this.trucks = []; this.pads = []; this.geos = {}; this.big = []; this.auto = true; this.n = 2; this.vp = new T.Vector3(); this.vw = new T.Vector3(); this.vg = {}; this.g0 = {}; this.fd = 1 / 60; this.ver = 1; this.fr = new T.Frustum(); this.pm = new T.Matrix4(); this.last = new T.Matrix4(); this.ray = new T.Raycaster(); this.sph = new T.Sphere(); this.q = 1; this.gov = { n: 0, s: 0, hold: 0, from: 0, bad: 0 }; this.ratio = 1; this.T = 1 / 60;
   }
@@ -54,7 +62,7 @@ export class World {
     this.gl = Object.keys(GLOW); const sp = new Uint8Array(1024 * 64); this.gl.forEach((k, i) => { const s = sec('m:' + k, 3); if (s) for (let y = 0; y < 64; y++) sp.set(s.subarray(y * 64, y * 64 + 64), y * 1024 + i * 64); }); U.uSpill.value = tex(sp, 1024, 64, T.RedFormat);
     await step(.6); this.building(); await step(.8); this.outside(); await step(.9);
     this.dyn = new Dyn(this.dy, this.dynGeos(), this.m); this.sel = this.dyn.make('pad', 'pad', 0xffffff, { y: .05, on: false, tile: 1 }); this.steam = Array.from({ length: 36 }, (_, i) => ({ h: this.dyn.make('flare', 'smoke', 0xffffff), p: i / 36, n: i % 4 })); this.workers = this.makeWorkers();
-    this.comp = new T.Mesh(new T.PlaneGeometry(2, 2), this.m.comp); this.comp.frustumCulled = false; this.comp.renderOrder = -10; this.dy.add(this.comp); this.quad = this.comp.clone(); this.net = new T.Mesh(undefined, this.m.warp); this.net.matrixAutoUpdate = this.comp.matrixAutoUpdate = this.quad.matrixAutoUpdate = this.net.frustumCulled = false; this.net.renderOrder = -10; this.net.visible = false; this.dy.add(this.net);
+    this.comp = new T.Mesh(new T.PlaneGeometry(2, 2), this.m.comp); this.comp.frustumCulled = false; this.comp.renderOrder = -10; this.dy.add(this.comp); this.quad = this.comp.clone(); this.net = new T.Mesh(undefined, this.m.warp); this.net.matrixAutoUpdate = this.comp.matrixAutoUpdate = this.quad.matrixAutoUpdate = this.net.frustumCulled = false; this.net.renderOrder = -11; this.net.visible = false; this.dy.add(this.net); this.net2 = new T.Mesh(this.net.geometry, this.m.warp2); this.net2.matrixAutoUpdate = this.net2.frustumCulled = this.net2.visible = false; this.net2.renderOrder = -12; this.dy.add(this.net2); this.back = [this.net2];
     this.resize(); await step(.9);
     // คอมไพล์ shader ทุกตัวตั้งแต่หน้าโหลด จะได้ไม่สะดุดตอนรถหรือแสงโผล่มาครั้งแรก
     { const S = new T.Scene(), I = this.dyn.geos.box, F = this.dyn.geos.flare; for (const k in this.m) { const m = this.m[k], i = m.vertexShader.includes('instanceMatrix') && (m.vertexShader.includes('#define INST') || !m.vertexShader.includes('#ifdef INST')), x = i ? new T.InstancedMesh(m.vertexShader.includes('position.xy') ? F : I, m, 1) : new T.Mesh(I, m); if (i) x.setColorAt(0, new T.Color()); S.add(x); } this.r.compile(S, this.cam); }
@@ -70,10 +78,34 @@ export class World {
   }
   // ตาข่ายที่ใช้เลื่อนภาพ: ช่องละ CELL พิกเซล ขอบนอกยืดออกไปกันเห็นขอบภาพ
   grid(w, h) {
-    const nx = Math.ceil(w / CELL), ny = Math.ceil(h / CELL), a = new Float32Array((nx + 1) * (ny + 1) * 3), I = new Uint16Array(nx * ny * 6); let k = 0; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { a[k++] = i; a[k++] = j; a[k++] = 0; } k = 0;
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const p = j * (nx + 1) + i, q = p + nx + 1; I[k++] = p; I[k++] = p + 1; I[k++] = q; I[k++] = q; I[k++] = p + 1; I[k++] = q + 1; }
-    const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(a, 3)); g.setIndex(new T.BufferAttribute(I, 1)); this.net.geometry.dispose(); this.net.geometry = g; this.tn?.dispose(); this.tn?.depthTexture.dispose(); this.tn = new T.WebGLRenderTarget(nx, ny, { minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false, depthTexture: new T.DepthTexture(nx, ny, T.UnsignedIntType) }); const u = this.m.warp.uniforms; u.uTile.value = this.tn.depthTexture; u.uGrid.value.set(nx, ny, w, h);
+    const nx = Math.ceil(w / CELL), ny = Math.ceil(h / CELL), g = mesh2(nx, ny); this.net.geometry.dispose(); this.net.geometry = this.net2.geometry = g; for (const t of this.tn || []) { t.dispose(); t.depthTexture.dispose(); } this.tn = [0, 1].map(() => tiles(nx, ny)); for (const k of ['warp', 'warp2']) { const u = this.m[k].uniforms; u.uGrid.value.set(nx, ny, w, h); u.uSpan.value.set(0, nx, 1); } this.nx = nx; this.hook();
   }
+  // ผูกภาพหน้า (ครบแล้ว) และภาพหลัง (กำลังวาด) เข้ากับวัสดุ
+  hook() { ['warp', 'warp2'].forEach((k, i) => { const u = this.m[k].uniforms, B = this.fb[i]; u.uCol.value = B.texture; u.uDep.value = B.depthTexture; u.uTile.value = this.tn[i].depthTexture; }); U.uCol.value = this.fb[0].texture; U.uDep.value = this.fb[0].depthTexture; this.m.tile.uniforms.uDep.value = this.fb[1].depthTexture; }
+  // ภาพรอบตัวกล้อง: 6 ด้านแบบลูกเต๋าในภาพเดียว ด้านละ S พิกเซล กว้างกว่า 90 องศานิดหน่อยให้รอยต่อเกยกัน
+  dice() {
+    const S = clamp(Math.round(this.W * .28 / 16) * 16, 256, 640); if (this.sur?.S === S) return; const o = { minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false }, D = (w, h) => new T.DepthTexture(w, h, T.UnsignedIntType), old = this.sur;
+    if (old) { for (const t of [old.ms, old.at, old.mr, old.tn]) { t.dispose(); t.depthTexture?.dispose(); } for (const f of old.F) { this.dy.remove(f.m); f.m.material.dispose(); } old.F[0].m.geometry.dispose(); this.dy.remove(old.dome); }
+    const s = this.sur = { S, K: new T.PerspectiveCamera(2 * Math.atan(FACEK) * 180 / PI, 1, .12, 420), ms: new T.WebGLRenderTarget(S, S, { ...o, samples: 4, depthTexture: D(S, S) }), at: new T.WebGLRenderTarget(S * 3, S * 2, { ...o, depthTexture: D(S * 3, S * 2) }), mr: new T.WebGLRenderTarget(S / 2, S / 2, { ...o, minFilter: T.LinearMipmapLinearFilter, generateMipmaps: true }), tn: tiles(S * 3 / CELL, S * 2 / CELL), turn: 0 }, n = S / CELL, g = mesh2(n, n);
+    const u = this.m.fcopy.uniforms; u.uCol.value = s.ms.texture; u.uDep.value = s.ms.depthTexture; this.m.ftile.uniforms.uDep.value = s.at.depthTexture; this.m.ftile.uniforms.uRes.value.set(S * 3, S * 2);
+    s.F = SIDES.map(([yaw, pitch], i) => { const q = new T.Quaternion().setFromEuler(new T.Euler(pitch, yaw, 0, 'YXZ')), a = new T.Matrix3().setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(q)), mt = faceMat(), x = new T.Mesh(g, mt), v = mt.uniforms; v.uCol.value = s.at.texture; v.uDep.value = s.at.depthTexture; v.uTile.value = s.tn.depthTexture; v.uAt.value.set(i % 3 * S, (i / 3 | 0) * S, S, S * 3); x.matrixAutoUpdate = x.frustumCulled = x.visible = false; x.renderOrder = -10.6; this.dy.add(x); const e = a.elements; for (let j = 6; j < 9; j++) e[j] = -e[j]; return { q, a, d: new T.Vector3(e[6], e[7], e[8]), P: new T.Vector3(1e6, 0, 0), vp: new T.Matrix4(), ver: -1, m: x }; });
+    s.dome = new T.Mesh(this.comp.geometry, this.m.dome); s.dome.matrixAutoUpdate = s.dome.frustumCulled = s.dome.visible = false; s.dome.renderOrder = -10.5; this.dy.add(s.dome); const d = this.m.dome.uniforms; d.uCol.value = s.at.texture; d.uAx.value = s.F.map(f => f.a); d.uK.value = FACEK; this.back = [this.net2, ...s.F.map(f => f.m), s.dome];
+  }
+  // วาดด้านหนึ่งของภาพรอบตัว ณ จุดที่ยืน
+  side(f) {
+    const s = this.sur, S = s.S, K = s.K, r = this.r, P = this.cam.position, i = s.F.indexOf(f), x = i % 3 * S, y = (i / 3 | 0) * S, ref = U.uRef.value; K.position.copy(P); K.quaternion.copy(f.q); K.updateMatrixWorld(); r.setClearColor(0, 0); this.lod({ P: P.clone(), ppm: S / 2 / FACEK, thr: 1, rt: 3 });
+    if (i !== 4) { U.uCam.value.set(P.x, -P.y, P.z); r.setRenderTarget(s.mr); r.clear(); r.render(this.rf, K); } // มองขึ้นไม่เห็นพื้น ไม่ต้องมีเงาสะท้อน
+    U.uCam.value.copy(P); U.uOff.value.set(0, 0); U.uRes.value.set(S, S); U.uRef.value = s.mr.texture; r.setRenderTarget(s.ms); r.clear(); r.render(this.st, K); U.uRef.value = ref; U.uRes.value.set(this.W, this.H);
+    this.m.fcopy.uniforms.uOff.value.set(x, y); this.blit(s.at, this.m.fcopy, x, y, S, S); this.blit(s.tn, this.m.ftile, x / CELL, y / CELL, S / CELL, S / CELL);
+    f.P.copy(P); f.vp.multiplyMatrices(K.projectionMatrix, K.matrixWorldInverse); f.ver = this.ver; if (this.job) this.lod(this.job.L);
+  }
+  // วาดเต็มกรอบ x y w h ของภาพปลายทาง โดยไม่แตะส่วนอื่น
+  blit(t, mat, x, y, w, h) { t.viewport.set(x, y, w, h); t.scissor.set(x, y, w, h); t.scissorTest = true; this.r.setRenderTarget(t); this.quad.material = mat; mat.uniformsNeedUpdate = true; this.r.render(this.quad, this.K || this.cam); }
+  reach() { return this.walk ? 1 : this.c.d * .3; } // เดินได้ไกลแค่ไหนก่อนภาพรอบตัวจะเริ่มเพี้ยน ของยิ่งไกลยิ่งทนได้มาก
+  // ด้านที่ควรวาดใหม่ที่สุด: ห่างจากจุดที่ยืนตอนวาด หรือฉากเปลี่ยนไปแล้ว ด้านข้างของสายตามาก่อน เพราะเป็นด้านที่จะเห็นเมื่อหัน
+  stale(min) { let b = null, m = min; const v = _w.set(0, 0, -1).applyQuaternion(this.cam.quaternion), R = this.reach(); for (const f of this.sur.F) { const c = f.d.dot(v), s = (Math.min(5, f.P.distanceTo(this.cam.position) / R) + (f.ver < 0 ? 5 : f.ver !== this.ver ? this.walk ? 5 : .6 : 0)) * (c > .88 || c < -.6 ? .5 : 1) * (Math.abs(f.d.y) > .5 ? .6 : 1); if (s > m) { m = s; b = f; } } this.sur.due = m; return b; }
+  // มุมจอเลยขอบภาพนี้ไปกี่เท่า (ไม่เกิน 1 = คลุมทั้งจอ) ดูทั้งของใกล้และของไกล
+  beyond(F) { const e = _a.copy(this.pm).invert().premultiply(F.vp).elements, p = this.cam.projectionMatrix.elements, zn = p[14] / Math.max(.5, this.walk ? 0 : this.c.d * .4) - p[10]; let m = 0; for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [zn, 1]) { const w = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w <= 0) return 9; m = Math.max(m, Math.abs(e[0] * x + e[4] * y + e[8] * z + e[12]) / w, Math.abs(e[1] * x + e[5] * y + e[9] * z + e[13]) / w); } return m; }
   fov() { const p = innerWidth < innerHeight; this.cam.near = this.walk ? .12 : .3; this.cam.fov = this.walk ? (p ? 74 : 60) : p ? 54 : 40; this.cam.updateProjectionMatrix(); }
 
   // ---------- เรขาคณิต ----------
@@ -187,11 +219,12 @@ export class World {
   pan(dx, dy) { const k = this.g.d * (innerWidth < innerHeight ? 1.02 : .73) / innerHeight, c = Math.cos(this.g.az), s = Math.sin(this.g.az), v = dy / Math.max(.45, Math.sin(this.g.el)); this.g.x -= (dx * c + v * s) * k; this.g.z -= (-dx * s + v * c) * k; this.bound(); }
   bound() { const g = this.g; g.x = clamp(g.x, MAT_X0 - 6, FAB_X1 + 8); g.z = clamp(g.z, -HALF_D - 4, HALF_D + 7); g.d = clamp(g.d, 4.5, 95); g.el = clamp(g.el, .1, 1.45); if (g.d > 24) g.y = lerp(g.y, 1, .1); }
   zoom(f) { this.g.d *= f; this.bound(); } turn(a, e) { this.g.az += a; this.g.el += e; this.bound(); }
-  setWalk(on) { this.walk = on ? { x: clamp(this.c.x, MAT_X0 + 2, FAB_X1 - 2), z: 7.5, yaw: 0, pitch: -.04, mx: 0, mz: 0, bob: 0 } : null; this.fov(); }
+  setWalk(on) { this.g0 = {}; this.vg = {}; this.walk = on ? { x: clamp(this.c.x, MAT_X0 + 2, FAB_X1 - 2), z: 7.5, yaw: 0, pitch: -.04, mx: 0, mz: 0, bob: 0 } : null; this.fov(); }
   moveWalk(dt) {
-    const w = this.walk, s = Math.sin(w.yaw), c = Math.cos(w.yaw), v = 3.4 * dt, dx = (w.mx * c + w.mz * s) * v, dz = (-w.mx * s + w.mz * c) * v, hit = (x, z) => { if (x < MAT_X0 + .5 || x > FAB_X1 - .5 || Math.abs(z) > HALF_D - .8) return true; for (const b of this.boxes) if (b.id && x > b.b.min.x - .35 && x < b.b.max.x + .35 && z > b.b.min.z - .35 && z < b.b.max.z + .35) return true; for (const wx of [SC.PX, Y0, Y1]) if (Math.abs(x - wx) < .45 && Math.abs(z) > 1.5) return true; return false; };
+    const w = this.walk, k = dt > 0 && w.y !== undefined ? 1 - Math.exp(-dt * LOOK) : 1; for (const [a, t] of [['y', 'yaw'], ['p', 'pitch']]) { const e = w[t] - (w[a] ?? 0); w[a] = k === 1 || Math.abs(e) < 8e-4 ? w[t] : w[a] + e * k; } // หันตามนิ้วแบบนุ่ม เพราะจอสัมผัสส่งตำแหน่งมาไม่เท่ากันทุกเฟรม
+    const s = Math.sin(w.y), c = Math.cos(w.y), v = 3.4 * dt, dx = (w.mx * c + w.mz * s) * v, dz = (-w.mx * s + w.mz * c) * v, hit = (x, z) => { if (x < MAT_X0 + .5 || x > FAB_X1 - .5 || Math.abs(z) > HALF_D - .8) return true; for (const b of this.boxes) if (b.id && x > b.b.min.x - .35 && x < b.b.max.x + .35 && z > b.b.min.z - .35 && z < b.b.max.z + .35) return true; for (const wx of [SC.PX, Y0, Y1]) if (Math.abs(x - wx) < .45 && Math.abs(z) > 1.5) return true; return false; };
     if (!hit(w.x + dx, w.z) || hit(w.x, w.z)) w.x = clamp(w.x + dx, MAT_X0 + .6, FAB_X1 - .6); if (!hit(w.x, w.z + dz) || hit(w.x, w.z)) w.z = clamp(w.z + dz, -HALF_D + .9, HALF_D - .9);
-    w.bob += Math.hypot(dx, dz) * 2.1; this.cam.position.set(w.x, 1.66 + Math.sin(w.bob * 2) * .025, w.z); this.cam.rotation.set(w.pitch, w.yaw, 0, 'YXZ');
+    w.bob += Math.hypot(dx, dz) * 2.1; this.cam.position.set(w.x, 1.66 + Math.sin(w.bob * 2) * .025, w.z); this.cam.rotation.set(w.p, w.y, 0, 'YXZ');
   }
   pick(px, py) { this.ray.setFromCamera(new T.Vector2(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2), this.cam); let best = null, bd = 1e9; const v = new T.Vector3(); for (const b of this.boxes) if (this.ray.ray.intersectBox(b.b, v)) { const d = v.distanceTo(this.ray.ray.origin); if (d < bd) { bd = d; best = b; } } return best; }
   project(x, y, z) { const v = new T.Vector3(x, y, z).project(this.cam); return v.z > 1 ? null : [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }
@@ -212,8 +245,9 @@ export class World {
       // ภาพนี้จะเสร็จในอีก F วินาที และถูกใช้ต่ออีก F วินาที จึงวาดที่มุมของช่วงกลาง (1.5F)
       const F = (Math.ceil(TASKS / this.n) - 1) * this.fd, t = 1.5 * F, hy = C.fov * PI / 360, hx = Math.atan(Math.tan(hy) * C.aspect); let ax, ay;
       if (this.walk) {
-        _w.copy(this.vw).applyQuaternion(_q.copy(C.quaternion).invert()); _v.copy(this.vp).applyQuaternion(_q).divideScalar(J.D); ax = (Math.abs(_w.y) + Math.abs(_v.x)) * F * .7; ay = (Math.abs(_w.x) + Math.abs(_v.z) * .4) * F * .7;
-        J.P.add(_v.copy(this.vp).multiplyScalar(t).clampLength(0, .2)); const a = this.vw.length() * t; if (a > 1e-5) J.q.premultiply(_q.setFromAxisAngle(_v.copy(this.vw).normalize(), Math.min(a, .4)));
+        const w = this.walk, at = (n, a, t) => { const v = this.vg[n] || 0, u = v / LOOK; return w[n] + v * t - u + (w[a] - w[n] + u) * Math.exp(-LOOK * t); }, y = clamp(at('yaw', 'y', t / 2) - w.y, -.7, .7), p = clamp(at('pitch', 'p', t / 2) - w.p, -.7, .7); // แถบที่เสร็จขึ้นจอทันที จึงเดาไปข้างหน้าแค่ครึ่งเดียว ค่าจูนด้วย tools/turn.mjs
+        _v.copy(this.vp).applyQuaternion(_q.copy(C.quaternion).invert()).divideScalar(J.D); ax = (Math.abs(at('yaw', 'y', 2 * F) - at('yaw', 'y', F)) + Math.abs(_v.x) * F) * .7; ay = (Math.abs(at('pitch', 'p', 2 * F) - at('pitch', 'p', F)) + Math.abs(_v.z) * .4 * F) * .7;
+        J.P.add(_v.copy(this.vp).multiplyScalar(t).clampLength(0, .5)); J.q.setFromEuler(_e.set(clamp(w.p + p, -1.3, 1.3), w.y + y, 0, 'YXZ'));
       } else {
         // กล้องไล่ตามเป้า g ด้วยอัตรา 7 ต่อวินาที จึงคำนวณมุมในอนาคตได้ตรง ไม่ต้องเดาจากความเร็ว
         const at = (n, t) => { const v = this.vg[n] || 0, u = v / 7; return this.g[n] + v * t - u + (c[n] - this.g[n] + u) * Math.exp(-7 * t); }, p = {}, D = {}; for (const n of AX) { p[n] = at(n, t); D[n] = Math.abs(at(n, 2 * F) - at(n, F)); }
@@ -223,33 +257,40 @@ export class World {
     }
     K.near = C.near; K.far = C.far; K.fov = C.fov; K.position.copy(J.P); K.quaternion.copy(J.q); K.updateMatrixWorld(); J.proj = new T.Matrix4().makeScale(1 / J.mx, 1 / J.my, 1).multiply(C.projectionMatrix); J.vp.multiplyMatrices(J.proj, K.matrixWorldInverse);
     // เลือกระดับโมเดล: ภาพตอนกล้องนิ่งยอมผิดได้ .4 พิกเซล ระหว่างขยับ 1 พิกเซล ในเงาสะท้อน (ภาพหนึ่งในสาม และเบลอ) 4 พิกเซล
-    const P = J.P, thr = fine ? .4 : 1, ppm = this.H / (2 * Math.tan(C.fov * PI / 360)); U.uFoc.value.set(c.x, c.y, c.z, this.walk || c.d > 24 ? 0 : 2);
-    for (const o of this.mm.values()) { const s = MACH[o.l.type].size, px = ppm / Math.max(.6, Math.hypot(Math.max(0, Math.abs(o.p.x - P.x) - s[0] / 2), Math.max(0, P.y - s[1]), Math.max(0, Math.abs(o.p.z - P.z) - s[2] / 2 - .4))); o.nl = this.level(px, thr, ERRM); o.op.geometry = o.G.lod[o.nl]; o.rf.geometry = o.G.lod[this.level(px, 4, ERRM)]; }
-    for (const b of this.big) b.x.geometry = b.L[this.level(ppm / Math.max(.6, near(b.cells, P.x, b.rf ? -P.y : P.y, P.z)), b.rf ? 4 : thr)];
+    U.uFoc.value.set(c.x, c.y, c.z, this.walk || c.d > 24 ? 0 : 2); this.lod(J.L = { P: J.P, ppm: this.H / (2 * Math.tan(C.fov * PI / 360)), thr: fine ? .4 : 1, rt: 4 }, true);
     const cut = U.uFoc.value.w > 0; if (cut !== this.cut) { this.cut = cut; for (const b of this.big) if (b.rail && !b.rf) b.x.material = cut ? this.m.rail : this.m.solidIn; } // ตัดรางเฉพาะตอนดูใกล้
+  }
+  lod({ P, ppm, thr, rt }, set) {
+    for (const o of this.mm.values()) { const s = MACH[o.l.type].size, px = ppm / Math.max(.6, Math.hypot(Math.max(0, Math.abs(o.p.x - P.x) - s[0] / 2), Math.max(0, P.y - s[1]), Math.max(0, Math.abs(o.p.z - P.z) - s[2] / 2 - .4))), l = this.level(px, thr, ERRM); if (set) o.nl = l; o.op.geometry = o.G.lod[l]; o.rf.geometry = o.G.lod[this.level(px, rt, ERRM)]; }
+    for (const b of this.big) b.x.geometry = b.L[this.level(ppm / Math.max(.6, near(b.cells, P.x, b.rf ? -P.y : P.y, P.z)), b.rf ? rt : thr)];
   }
   // ทำงานย่อยหนึ่งชิ้น คืน true เมื่อได้ภาพใหม่ครบ
   task() {
-    const J = this.job, r = this.r, K = this.K, i = J.step++ - 1; r.setClearColor(0, 0);
+    const J = this.job, r = this.r, K = this.K, i = J.back && J.step ? STRIPS - J.step++ : J.step++ - 1; r.setClearColor(0, 0);
     if (i < 0) { K.projectionMatrix.copy(J.proj); U.uCam.value.set(J.P.x, -J.P.y, J.P.z); r.setRenderTarget(this.rr); r.clear(); r.render(this.rf, K); return false; }
     const x = i * this.sw, w = Math.min(this.sw, this.W - x), B = this.fb[1], k = this.W / w; if (w > 0) {
       K.projectionMatrix.set(k, 0, 0, -(2 * x + w) / w + k, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1).multiply(J.proj); U.uCam.value.copy(J.P); U.uOff.value.set(x, 0); this.rs.viewport.set(0, 0, w, this.H); r.setRenderTarget(this.rs); r.clear(); r.render(this.st, K);
-      B.viewport.set(x, 0, w, this.H); B.scissor.copy(B.viewport); B.scissorTest = true; r.setRenderTarget(B); this.quad.material = this.m.copy; r.render(this.quad, K); // คัดลอกแถบนี้ (สีและความลึก) ลงภาพใหม่
+      this.blit(B, this.m.copy, x, 0, w, this.H); this.blit(this.tn[1], this.m.tile, x / CELL, 0, Math.ceil(w / CELL), Math.ceil(this.H / CELL)); // คัดลอกแถบนี้ (สีและความลึก) ลงภาพใหม่
     }
-    if (J.step < TASKS) return false; this.fb.reverse(); U.uCol.value = B.texture; U.uDep.value = B.depthTexture; r.setRenderTarget(this.tn); this.quad.material = this.m.tile; r.render(this.quad, K); this.front = J; this.job = null; for (const o of this.mm.values()) o.lv = o.nl || 0; return true;
+    if (J.step < TASKS) return false; this.fb.reverse(); this.tn.reverse(); this.hook(); this.front = J; this.job = null; for (const o of this.mm.values()) o.lv = o.nl || 0; return true;
   }
-  // ตัดสินใจว่าเฟรมนี้ต้องวาดฉากนิ่งแค่ไหน
+  // ตัดสินใจว่าเฟรมนี้ต้องวาดฉากนิ่งแค่ไหน  โหมดเดินพอหยุดหันจะเร่งวาดภาพคมให้ครบเร็วขึ้น
   scenery(dt) {
-    const C = this.cam, F = this.front, n = this.auto ? this.n : TASKS, P = C.position, move = this.moving; if (F && F.exact && (F.fine || move) && F.ver === this.ver && eqM(F.vp, this.pm)) { this.job = null; return; }
-    const far = !F || F.walk !== !!this.walk || P.distanceTo(F.P) > Math.max(1.5, F.D * .6) || 2 * Math.acos(Math.min(1, Math.abs(C.quaternion.dot(F.q)))) > .9;
+    const C = this.cam, F = this.front, w = !!this.walk, move = w ? this.moving || this.rest < .05 && this.auto : this.moving, n = !this.auto ? TASKS : w && !move ? Math.max(this.n, Math.min(TASKS - 1, this.n + 2)) : this.n, P = C.position; this.dice(); if (F && F.exact && (F.fine || move) && F.ver === this.ver && eqM(F.vp, this.pm)) { this.job = null; if (this.auto) this.around(.25); return; }
+    const far = !F || F.walk !== !!this.walk || P.distanceTo(F.P) > (w ? 6 : Math.max(1.5, F.D * .6)) || !w && turned(C.quaternion, F.q) > .9; // โหมดเดินหันเร็วแค่ไหนก็ไม่ต้องวาดรวดเดียว เพราะมีภาพรอบตัวรองอยู่
     if (far) { this.vp.set(0, 0, 0); this.vw.set(0, 0, 0); this.vg = {}; } // ย้ายมุมทันที ไม่ใช่การเคลื่อนที่
     if (far || n >= TASKS) { this.begin(true, dt); while (!this.task()); this.front.walk = !!this.walk; return; } // ย้ายมุมทันที หรือเครื่องแรงพอ: วาดครบในเฟรมเดียว
-    const J = this.job; if (J && (J.ver !== this.ver || !move && !(J.fine && eqM(J.vp, this.pm)))) this.job = null;
-    for (let i = 0; i < n; i++) { if (!this.job) { if (i) break; this.begin(!move, dt); } if (this.task()) { this.front.walk = !!this.walk; break; } }
+    const J = this.job; if (J && (J.ver !== this.ver || !move && !(J.fine && eqM(J.vp, this.pm)) || w && !this.redo && turned(C.quaternion, J.q) > 1.1)) { this.redo = 1; this.job = null; } let i = 0; const s = this.sur; if (w || this.over > 1.3 || !move) { const f = this.stale(.5); if ((s.turn += n) >= 4 && f || s.due > 1.4) { this.side(f); s.turn = 0; i = 1; } } // ด้านที่ยังไม่เคยวาดหรือเก่ามากวาดก่อน  มุมบนใช้น้อย จึงวาดเพิ่มเฉพาะตอนกำลังต้องใช้
+    for (let k = i; i < n; i++) { if (!this.job) { if (i > k) break; this.begin(!move, dt); { _v.set(0, 0, -1).applyQuaternion(this.job.exact ? C.quaternion : this.job.q).applyQuaternion(_q.copy(F.q).invert()); this.job.back = _v.x > 0; } } if (this.task()) { this.front.walk = w; this.redo = 0; break; } }
   }
-  // วางภาพที่เก็บไว้ลงจอ
+  // วาดภาพรอบตัวเพิ่มหนึ่งด้านถ้าเก่าเกินไป
+  around(min) { const f = this.stale(min); if (f) this.side(f); return !!f; }
+  // วางภาพที่เก็บไว้ลงจอ  ตอนหันจนเลยขอบภาพหลัก ซ้อนกันสี่ชั้น: แถบใหม่ที่วาดเสร็จแล้ว ภาพหลัก ภาพรอบตัว และสีตามทิศ จึงไม่มีจุดว่างไม่ว่าจะหันเร็วแค่ไหน
   place() {
-    const F = this.front, u = this.m.warp.uniforms, on = !(F.exact && eqM(F.vp, this.pm)); this.comp.visible = !on; this.net.visible = on; if (on) u.uFwd.value.multiplyMatrices(this.pm, _a.copy(F.vp).invert());
+    const F = this.front, J = this.job, s = this.sur, C = this.cam, u = this.m.warp.uniforms, on = !(F.exact && eqM(F.vp, this.pm)), over = this.over = on ? this.beyond(F) : 0, open = over > 1, part = over > (this.walk ? 1 : 1.3) && J && J.step > 1; this.comp.visible = !on; this.net.visible = on; this.net2.visible = !!part; s.dome.visible = open; if (on) { u.uFwd.value.multiplyMatrices(this.pm, _a.copy(F.vp).invert()); u.uSpan.value.z = this.walk ? 1 : 1.7; }
+    if (part) { const p = this.m.warp2.uniforms, k = (J.step - 1) * this.sw / CELL; p.uFwd.value.multiplyMatrices(this.pm, _a.copy(J.vp).invert()); p.uSpan.value.set(J.back ? Math.max(0, STRIPS * this.sw / CELL - k) : 0, J.back ? this.nx : Math.min(this.nx, k), 1); }
+    if (open) this.m.dome.uniforms.uInv.value.copy(this.pm).invert(); _w.set(0, 0, -1).applyQuaternion(C.quaternion); const R = this.reach() * 4;
+    for (const f of s.F) if (f.m.visible = open && f.d.dot(_w) > -.4) { if (f.ver < 0 || f.P.distanceTo(C.position) > R) this.side(f); f.m.material.uniforms.uFwd.value.multiplyMatrices(this.pm, _a.copy(f.vp).invert()); }
   }
   // วางกล้องรอบจุดที่มอง ไม่ให้ทะลุผนังหลัง
   orbit(C, c) {
@@ -262,7 +303,7 @@ export class World {
     C.updateMatrixWorld(); this.pm.multiplyMatrices(C.projectionMatrix, C.matrixWorldInverse); this.moving = !eqM(this.pm, this.last); this.last.copy(this.pm); this.fr.setFromProjectionMatrix(this.pm); this.r.info.reset();
     if (this.clear()) { this.shadow(); this.ver++; }
     // ความเร็วของกล้อง ใช้เดามุมล่วงหน้า
-    { const L = this.pose ||= { P: C.position.clone(), q: C.quaternion.clone() }, a = this.moving ? 1 - Math.exp(-dt * 14) : 1; if (dt > 0) { _v.copy(C.position).sub(L.P).divideScalar(dt); this.vp.lerp(_v, a); _q.copy(L.q).invert().premultiply(C.quaternion); if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w); const s = Math.hypot(_q.x, _q.y, _q.z); _w.set(_q.x, _q.y, _q.z).multiplyScalar(s > 1e-7 ? 2 * Math.atan2(s, _q.w) / s / dt : 0); this.vw.lerp(_w, a); const b = 1 - Math.exp(-dt * 22); for (const n of AX) this.vg[n] = lerp(this.vg[n] || 0, (g[n] - (this.g0[n] ?? g[n])) / dt, b); this.fd = lerp(this.fd, Math.min(dt, .06), .15); } for (const n of AX) this.g0[n] = g[n]; L.P.copy(C.position); L.q.copy(C.quaternion); }
+    { const L = this.pose ||= { P: C.position.clone(), q: C.quaternion.clone() }, a = this.moving ? 1 - Math.exp(-dt * 14) : 1; if (dt > 0) { _v.copy(C.position).sub(L.P).divideScalar(dt); this.vp.lerp(_v, a); _q.copy(L.q).invert().premultiply(C.quaternion); if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w); const s = Math.hypot(_q.x, _q.y, _q.z); _w.set(_q.x, _q.y, _q.z).multiplyScalar(s > 1e-7 ? 2 * Math.atan2(s, _q.w) / s / dt : 0); this.vw.lerp(_w, a); const b = 1 - Math.exp(-dt * 22); const G = this.walk || g; for (const n of this.walk ? LK : AX) this.vg[n] = lerp(this.vg[n] || 0, (G[n] - (this.g0[n] ?? G[n])) / dt, b); this.fd = lerp(this.fd, Math.min(dt, .06), .15); } for (const n of AX) this.g0[n] = g[n]; if (this.walk) for (const n of LK) this.g0[n] = this.walk[n]; this.rest = this.moving ? 0 : (this.rest || 0) + dt; L.P.copy(C.position); L.q.copy(C.quaternion); }
     this.scenery(dt); this.place(); U.uCam.value.copy(C.position);
     // เครื่องที่อยู่ในจอเท่านั้นที่ต้องขยับ
     for (const k in this.geos) for (const x of this.geos[k].glow) if (x) x.count = 0;
@@ -278,7 +319,7 @@ export class World {
     }
     for (const s of this.steam) { s.p = (s.p + dt * .085) % 1; const t = this.tower[s.n]; Object.assign(s.h, { x: t[0] + s.p * s.p * 7 + Math.sin(s.p * 7 + s.n * 2) * .5, y: t[1] + s.p * 11, z: t[2] - s.p * 1.5, sx: 2.6 + s.p * 8, sy: 2.6 + s.p * 8, tile: s.n * .23 + s.p * .1, i: Math.sin(Math.min(1, s.p * 5) * PI / 2) * (1 - s.p) * 1.5 }); }
     if (this.sel.on) this.sel.i = .8 + Math.sin(this.time * 4) * .2;
-    const pm = this.H / (2 * Math.tan(C.fov * PI / 360)), pl = this.fr.planes, cp = C.position; this.dyn.flush((R, x, y, z, s, E) => { const r = R * s; for (let i = 0; i < 6; i++) { const p = pl[i], n = p.normal; if (n.x * x + n.y * y + n.z * z + p.constant < -r) return -1; } const px = pm * s / Math.max(.5, Math.hypot(x - cp.x, y - cp.y, z - cp.z) - r); let l = E.length - 1; while (l && E[l] * px > .5) l--; return l; }); this.r.setRenderTarget(null); this.r.clear(true, true, false); this.r.render(this.dy, C); this.govern(dt, this.moving);
+    const pm = this.H / (2 * Math.tan(C.fov * PI / 360)), pl = this.fr.planes, cp = C.position; this.dyn.flush((R, x, y, z, s, E) => { const r = R * s; for (let i = 0; i < 6; i++) { const p = pl[i], n = p.normal; if (n.x * x + n.y * y + n.z * z + p.constant < -r) return -1; } const px = pm * s / Math.max(.5, Math.hypot(x - cp.x, y - cp.y, z - cp.z) - r); let l = E.length - 1; while (l && E[l] * px > .5) l--; return l; }); this.r.setRenderTarget(null); this.r.clear(); this.r.render(this.dy, C); this.govern(dt, this.moving);
   }
   // คุมความลื่นตอนขยับกล้อง: วัดเวลาต่อเฟรมจริง ช้าไปก็แบ่งงานฉากนิ่งให้บางลง เร็วพอก็ทำต่อเฟรมมากขึ้น ความละเอียดภาพไม่เปลี่ยน  แบ่งบางเกินไปภาพจะตามกล้องไม่ทัน จึงยอมช้านิดหน่อยก่อนลดต่ำกว่า 3 งาน
   govern(dt, move) {

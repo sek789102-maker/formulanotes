@@ -2,92 +2,117 @@
 import * as T from 'three';
 import { BAY, MAT_X0, MAT_X1, FAB_X0, FAB_X1 } from './data.js';
 import { FLOOR, GND } from './dims.js';
-const f = v => Number(v).toFixed(3), Y0 = BAY.track.x0, Y1 = BAY.hina.x1;
+const f = v => Number(v).toFixed(3), Y0 = BAY.track.x0, Y1 = BAY.hina.x1, ZW = 256;
 export { FLOOR, GND };
 export const U = {
-  uCam: { value: new T.Vector3() }, uMir: { value: 0 }, uTime: { value: 0 }, uDet: { value: null }, uFlT: { value: null }, uSunD: { value: new T.Vector3(-.55, .52, .6).normalize() }, uSunC: { value: new T.Color() }, uSkyT: { value: new T.Color() }, uSkyH: { value: new T.Color() }, uAmb: { value: new T.Color() }, uFog: { value: new T.Color() },
+  uCam: { value: new T.Vector3() }, uZon: { value: null }, uPan: { value: null }, uTime: { value: 0 }, uDet: { value: null }, uFlT: { value: null }, uSunD: { value: new T.Vector3(-.55, .52, .6).normalize() }, uSunC: { value: new T.Color() }, uSkyT: { value: new T.Color() }, uSkyH: { value: new T.Color() }, uAmb: { value: new T.Color() }, uFog: { value: new T.Color() },
   uNight: { value: 0 }, uInX: { value: 1 }, uExp: { value: 1 }, uGnd: { value: null }, uFlo: { value: null }, uRef: { value: null }, uRes: { value: new T.Vector2() }, uDec: { value: null }, uWaf: { value: null }, uSpill: { value: null }, uCol: { value: null }, uDep: { value: null }, uScl: { value: new T.Vector2(1, 1) }, uFoc: { value: new T.Vector4(0, 0, 0, 0) },
 };
+// ทุกฟังก์ชันในนี้ถูกเรียกต่อพิกเซล ตัววัดรอบสัญญาณบน GPU มือถือ: tools/mali.mjs
 const COMMON = `precision highp float; precision highp int; precision highp sampler2DArray;
-uniform vec3 uCam,uSunD,uSunC,uSkyT,uSkyH,uAmb,uFog; uniform float uNight,uInX,uTime,uMir,uExp; uniform sampler2DArray uDet;
-vec3 tm(vec3 x){x*=uExp;x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);return pow(x,vec3(.4545));}
+uniform vec3 uCam,uSunD,uSunC,uSkyT,uSkyH,uAmb,uFog; uniform float uNight,uInX,uTime,uExp; uniform sampler2DArray uDet; uniform sampler2D uZon,uPan;
+// ACES + แกมมา 2.2 รวมเป็นสมการเดียว ต่างจากสูตรเต็มไม่เกิน .2/255
+mediump vec3 tm(mediump vec3 x){x=sqrt(max(x*uExp,0.));return min(x*(.6825+x*(1.15524+x*17.29911))/(1.+x*(1.88396+x*(1.14501+x*17.09926))),1.);}
 float ign(){return fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))/255.;}
-vec4 enc(vec3 c){return uMir>.5?vec4(sqrt(clamp(c*.25,0.,1.)),1.):vec4(tm(c)+ign(),1.);}
-float strip(float x,float p,float w,float b){float d=abs(fract(x/p)-.5)*p;return mix(1.-smoothstep(w-b,w+b,d),2.*w/p,smoothstep(.22,.8,b/p));}
-float panel(vec2 q,float b){return strip(q.x,3.,.6,b)*strip(q.y,2.5,1.06,b);}
-float yel(float x){return smoothstep(${f(Y0 - .3)},${f(Y0 + .3)},x)*(1.-smoothstep(${f(Y1 - .3)},${f(Y1 + .3)},x));}
-vec3 zone(float x){return mix(mix(vec3(1.,.9,.78),vec3(.97,1.,1.05),step(${f((MAT_X1 + FAB_X0 - 1) / 2)},x)),vec3(1.24,.93,.44),yel(x));}
-vec3 sky(vec3 R){float h=max(R.y,0.);vec3 c=mix(uSkyH,uSkyT,pow(h,.5));float s=max(dot(R,uSunD),0.);return c+uSunC*(pow(s,6.)*.10+pow(s,90.)*.35);}
-vec3 envIn(vec3 P,vec3 R,float r){float t=(6.3-P.y)/max(R.y,.02);vec2 q=P.xz+R.xz*t,fq=fwidth(q);float b=.03+r*r*t*1.15+t*.007+min(3.,max(fq.x,fq.y)*.8);
- vec3 c=zone(q.x)*mix(.2,3.3,panel(q,b))*exp(-t*.014);vec3 w=zone(P.x+R.x*3.)*(.40+.25*R.y),fl=zone(P.x)*.27;
- return mix(mix(w,fl,smoothstep(0.,.2+r*.5,-R.y)),c,smoothstep(0.,.14+r*.5,R.y));}
-vec3 envOut(vec3 R,float r){return mix(sky(R),uAmb*.42,smoothstep(.05+r*.4,-.12-r*.4,R.y));}
-vec3 fogit(vec3 c,vec3 P){float d=length(P-uCam);float k=1.-exp(-pow(max(d-90.,0.)*.0046,1.3));return mix(c,mix(uFog,sky(normalize(P-uCam)),.35),clamp(k,0.,1.));}
+#ifdef MIR
+vec4 enc(vec3 c){return vec4(sqrt(clamp(c*.25,0.,1.)),1.);}
+#else
+vec4 enc(vec3 c){return vec4(tm(c)+ign(),1.);}
+#endif
+mediump float sst(mediump float x){x=clamp(x,0.,1.);return x*x*(3.-2.*x);}
+mediump float pw5(mediump float x){mediump float y=x*x;return y*y*x;}
+mediump vec3 zone(float x){return texture(uZon,vec2(x*${(1 / ZW).toFixed(6)}+.5,.5)).rgb*1.3;}
+float panel(vec2 q,float b){return textureLod(uPan,q*vec2(.333333,.4),log2(b*42.667)).r;}
+vec3 sky(vec3 R){vec3 c=mix(uSkyH,uSkyT,sqrt(max(R.y,0.)));float s=max(dot(R,uSunD),0.);s*=s;s*=s*s;float g=s*s;g*=g;g*=g;return c+uSunC*(s*.10+g*g*.35);}
+// ห้องสะอาดรอบตัว: แผงไฟเพดาน (เบลอด้วยระดับ mip) ผนัง และพื้น   zp = สีไฟของโซนที่จุดนั้น
+vec3 envIn(vec3 P,vec3 R,float r,vec3 zp){float t=(6.3-P.y)/max(R.y,.02);vec2 q=P.xz+R.xz*t,fq=fwidth(q);
+ vec3 c=zone(q.x)*(.2+3.1*panel(q,.03+t*(r*r*1.15+.007)+max(fq.x,fq.y)*.8))*exp2(-t*.0202),w;float k=R.y/(.16+r*.5);w=zp*mix(.40+.25*R.y,.27,sst(-k));return mix(w,c,sst(k));}
+// ผิวกระจก: ความหยาบคงที่ ไม่ต้องกรองละเอียด
+vec3 envGl(vec3 P,vec3 R,vec3 zp){float t=(6.3-P.y)/max(R.y,.02),k=R.y*4.1667;vec2 q=P.xz+R.xz*t;return mix(zp*mix(.40+.25*R.y,.27,sst(-k)),zone(q.x)*((.2+3.1*panel(q,.03+t*.03644))*exp2(-t*.0202)),sst(k));}
+vec3 envOut(vec3 R,float r){return mix(sky(R),uAmb*.42,sst((.05+r*.4-R.y)/(.17+r*.8)));}
+vec3 fogit(vec3 c,vec3 P){float x=max(length(P-uCam)-90.,0.)*.0046;return mix(mix(uFog,uSkyH,.35),c,exp2(-1.4427*x*sqrt(sqrt(x))));}
 `;
 const VERT = `precision highp float; precision highp int;
 in vec3 position,normal;in vec4 color,aM,aB;in vec2 uv;
 #ifdef INST
 in mat4 instanceMatrix;in vec3 instanceColor;
 #endif
-uniform mat4 modelMatrix,viewMatrix,projectionMatrix;uniform float uMir;uniform vec4 uMO;
-out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;centroid out vec2 vB;out vec3 vM;flat out float vL;
-void main(){vec3 col=color.rgb*color.rgb;vec4 p=vec4(position,1.);vec3 n=normal;vM=aM.xyz/255.;vL=aM.w;vB=aB.xy;
+uniform mat4 modelMatrix,viewMatrix,projectionMatrix;uniform vec4 uMO;
+out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;centroid out vec2 vB;flat out vec4 vM;
+invariant gl_Position;uniform float uUS;
+void main(){vec3 col=color.rgb*color.rgb;vec4 p=vec4(position,1.);vec3 n=normal;vM=vec4(aM.xyz/255.,aM.w);vB=aB.xy;
 #ifdef INST
-mat4 I=instanceMatrix;I[0][3]=0.;p=I*p;mat3 R=mat3(I);n=R*(n/vec3(dot(R[0],R[0]),dot(R[1],R[1]),dot(R[2],R[2])));col=mix(col,col*instanceColor,aB.z);if(uMO.x>=0.){vM=uMO.xyz;vL=uMO.w;}
+mat4 I=instanceMatrix;I[0][3]=0.;p=I*p;mat3 R=mat3(I);n=R*(n/vec3(dot(R[0],R[0]),dot(R[1],R[1]),dot(R[2],R[2])));col=mix(col,col*instanceColor,aB.z);if(uMO.x>=0.)vM=uMO;
 #ifdef GLW
 col*=instanceColor;
 #endif
 #endif
-p=modelMatrix*p;vW=p.xyz;vN=normalize(n);if(uMir>.5)vW.y=-vW.y;vC=col;vU=uv;gl_Position=projectionMatrix*viewMatrix*p;}`;
-const SOLID = COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;in vec3 vM;flat in float vL;out vec4 o;uniform sampler2D uGnd,uWaf;uniform vec4 uFoc;
-const float SC[9]=float[9](1.4,1.,.22,.833,.833,.5,.35,.1,.0385);
-void main(){vec3 N=normalize(vN),V=normalize(uCam-vW);if(dot(N,V)<0.)N=mix(N,-N,step(.5,float(!gl_FrontFacing)));vec3 al=vC;float me=vM.x,ro=vM.y,ao=vB.x;ao*=ao;
+p=modelMatrix*p;vW=p.xyz;vN=normalize(n);vC=col;
+#ifdef MIR
+vW.y=-vW.y;
+#endif
+vU=uv*uUS;
+gl_Position=projectionMatrix*viewMatrix*p;}`;
+const SOLID = COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;uniform sampler2D uGnd,uWaf;uniform vec4 uFoc;
+void main(){vec3 N=normalize(vN),V=normalize(uCam-vW);mediump vec3 al=vC,c;mediump float me=vM.x,ro=vM.y,ao=vB.x*vB.x;
 #ifdef RAIL
-if(uFoc.w>0.){vec3 c0=uMir>.5?vec3(uCam.x,-uCam.y,uCam.z):uCam,a=uFoc.xyz-c0,b=vW-c0;float l=length(a);if(dot(b,a)/l<l+uFoc.w)discard;}
+{vec3 a=uFoc.xyz-uCam,b=vW-uCam;float l=length(a);if(dot(b,a)<l*(l+uFoc.w))discard;}
 #endif
 #ifdef WAFER
  vec2 q=vU*2.-1.;float top=step(.9,abs(vB.y));vec4 w=texture(uWaf,vU);vec3 H=V*2.+N;float h=dot(H.xz,vec2(.8,.6))*1.9+dot(q,vec2(.35,-.5))+length(q)*.35;vec3 rb=.5+.5*cos(6.2832*(h+vec3(0.,.33,.67)));al=mix(vec3(.62,.66,.70),mix(w.rgb,w.rgb*(.35+rb*1.5),.78),step(length(q),.985))*vC;me=1.;ro=.16;ao=1.;
-#else
- int L=int(vL+.5);if(L!=7){vec4 d=texture(uDet,vec3(vU*SC[L],float(L)),-.45);vec2 k=(d.rg*2.-1.);vec3 X=abs(N.y)>.7?vec3(1,0,0):normalize(vec3(N.z,0.,-N.x)),Y=cross(N,X);if(L!=8&&L!=0)N=normalize(N+X*k.x+Y*k.y);al*=d.a*1.25;ro=clamp(ro*d.b*2.,.03,1.);if(L==8){ro=mix(.7,.06,step(d.a,.5));}
-  #ifdef OUTS
-  if(L==8){float lit=smoothstep(.45,.55,d.g)*uNight;vM_=vec3(lit)*(.35+d.g*.65);}
-  #endif
- }
-#endif
- vec3 dn=fwidth(N);ro=min(1.,sqrt(ro*ro+min(.45,dot(dn,dn)*.55)));float nv=clamp(dot(N,V),0.,1.);vec3 F0=mix(vec3(.045),al,me),F=F0+(max(vec3(1.-ro),F0)-F0)*pow(1.-nv,5.);vec3 R=reflect(-V,N),c;
-#ifdef OUTS
- vec3 g=vec3(ao,vB.y,0.);if(vW.y<.14){vec2 t=(vW.xz-vec2(${f(GND.x0)},${f(GND.z0)}))/vec2(${f(GND.x1 - GND.x0)},${f(GND.z1 - GND.z0)});g=texture(uGnd,t).rgb;g.x*=g.x;g.z*=g.z;}
- float nl=max(dot(N,uSunD),0.);float dB=length(max(abs(vW.xz-vec2(${f((MAT_X0 + FAB_X1) / 2)},0.))-vec2(${f((FAB_X1 - MAT_X0) / 2)},15.),0.));vec3 spill=vec3(1.,.8,.5)*exp(-dB*.3)*uNight*.55*(.4+.6*g.x);
- vec3 E=uSunC*nl*g.y+uAmb*(.62+.38*N.y)*g.x+spill+vec3(1.,.74,.42)*g.z*uNight*.9;c=al*(1.-me)*E+envOut(R,ro)*F*mix(.25,1.,g.x)+uSunC*g.y*pow(max(dot(R,uSunD),0.),2./(ro*ro*ro+.002))*F*(1.-ro)*3.;c+=al*vM.z*3.;c+=vM_*vec3(1.,.70,.36)*1.25;c=fogit(c,vW);
-#else
- vec3 Z=zone(vW.x)*uInX;
- #ifdef INST
- ao*=(.60+.40*smoothstep(0.,1.5,vW.y))*mix(.34,1.,clamp(N.y*.5+.5,0.,1.));
+#elif !defined(MIR)
+ vec4 d=texture(uDet,vec3(vU,vM.w),-.45);bool no=abs(vM.w-7.)<.5;if(no)d.ba=vec2(.5,.8);
+ vec2 k=(vM.w<.5||vM.w>6.5)?vec2(0.):d.rg*2.-1.;vec3 X=abs(N.y)>.7?vec3(1.,0.,0.):vec3(N.z,0.,-N.x);N=normalize(N+X*k.x+cross(N,X)*k.y);al*=d.a*1.25;ro=clamp(ro*d.b*2.,.03,1.);
+ #ifdef OUTS
+ vec3 win=vec3(0.);if(vM.w>7.5){ro=mix(.7,.06,step(d.a,.5));win=vec3(1.,.70,.36)*(smoothstep(.45,.55,d.g)*uNight*(.35+d.g*.65)*1.25);}
  #endif
- vec3 E=Z*ao*mix(vec3(1.05,.98,.9),vec3(1.),clamp(N.y*.5+.5,0.,1.))*(1.02+.2*dot(N,vec3(-.42,.45,.79)));float so=mix(.06,1.,smoothstep(.3,.86,ao/mix(.3,1.,clamp(N.y*.6+.5,0.,1.))));c=al*(1.-me)*E+envIn(vW,R,ro)*uInX*F*so;c=mix(c,vC*1.75,vM.z);
+#endif
+#ifndef MIR
+ vec3 dn=fwidth(N);ro=min(1.,sqrt(ro*ro+min(.45,dot(dn,dn)*.55)));
+#endif
+ float vn=dot(N,V);vec3 R=N*(2.*vn)-V;mediump vec3 F0=mix(vec3(.045),al,me),F=F0+max(vec3(1.-ro)-F0,0.)*pw5(1.-clamp(vn,0.,1.));
+#ifdef OUTS
+ vec3 g=vec3(ao,vB.y,0.);if(vW.y<.14){vec2 t=(vW.xz-vec2(${f(GND.x0)},${f(GND.z0)}))/vec2(${f(GND.x1 - GND.x0)},${f(GND.z1 - GND.z0)});g=texture(uGnd,t).rgb;g.xz*=g.xz;}
+ float nl=max(dot(N,uSunD),0.),r3=ro;vec2 e2=max(abs(vW.xz-vec2(${f((MAT_X0 + FAB_X1) / 2)},0.))-vec2(${f((FAB_X1 - MAT_X0) / 2)},15.),0.);
+ vec3 E=uSunC*(nl*g.y)+uAmb*((.62+.38*N.y)*g.x)+uNight*(vec3(.55,.44,.275)*(exp2(length(e2)*-.4328)*(.4+.6*g.x))+vec3(.9,.666,.378)*g.z);
+ c=al*(1.-me)*E+(envOut(R,ro)*mix(.25,1.,g.x)+uSunC*(g.y*(1.-ro)*3.*pow(max(dot(R,uSunD),1e-4),2./(r3*r3*r3+.002))))*F+al*(vM.z*3.);
+ #ifndef MIR
+ #ifndef WAFER
+ c+=win;
+ #endif
+ #endif
+ c=fogit(c,vW);
+#else
+ mediump vec3 Z=zone(vW.x);mediump float hy=clamp(N.y*.5+.5,0.,1.);
+ #ifdef INST
+ ao*=(.60+.40*sst(vW.y*.66667))*mix(.34,1.,hy);
+ #endif
+ mediump float so=mix(.06,1.,sst((ao/mix(.3,1.,clamp(N.y*.6+.5,0.,1.))-.3)*1.7857));
+ c=mix((al*(1.-me)*Z*mix(vec3(1.05,.98,.9),vec3(1.),hy)*(ao*(1.02+.2*dot(N,vec3(-.42,.45,.79))))+envIn(vW,R,ro,Z)*F*so)*uInX,vC*1.75,vM.z);
 #endif
  o=enc(c);}`;
-const FLOORF = COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;in vec3 vM;flat in float vL;out vec4 o;uniform sampler2D uFlo,uRef;uniform sampler2DArray uFlT;uniform vec2 uRes;
-void main(){vec3 V=normalize(uCam-vW);float L=vL;bool cl=L>2.5;vec4 d=texture(uFlT,vec3(vW.xz*(cl?.833:.22),L-2.)),nz=texture(uDet,vec3(vW.xz*.041,7.));vec3 N=normalize(vec3(d.r*2.-1.,1.,d.g*2.-1.));
+const FLOORF = COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;uniform sampler2D uFlo,uRef;uniform sampler2DArray uFlT;uniform vec2 uRes;
+void main(){vec3 V=normalize(uCam-vW);float L=vM.w;bool cl=L>2.5;vec4 d=texture(uFlT,vec3(vW.xz*(cl?.833:.22),L-2.)),nz=texture(uDet,vec3(vW.xz*.041,7.));vec3 N=normalize(vec3(d.r*2.-1.,1.,d.g*2.-1.));
  vec2 fu=(vW.xz-vec2(${f(FLOOR.x0)},${f(FLOOR.z0)}))/vec2(${f(FLOOR.x1 - FLOOR.x0)},${f(FLOOR.z1 - FLOOR.z0)});float ao=texture(uFlo,fu).r;ao*=ao;vec3 al=vC*d.a*1.25*(.93+.14*nz.r);float ro=clamp((cl?.22:.5)*d.b*2.*(.8+.4*nz.g),.05,1.);
- vec3 Z=zone(vW.x)*uInX;float nv=clamp(dot(N,V),0.,1.);vec3 R=reflect(-V,N);float F=(cl?.13:.04)+(cl?.62:.3)*pow(1.-nv,3.);
- vec2 su=gl_FragCoord.xy/uRes+N.xz*.02;vec4 rf=textureLod(uRef,su,1.2+ro*5.)*.6+textureLod(uRef,su,3.+ro*4.)*.4;vec3 rc=rf.rgb/max(rf.a,.02);rc=rc*rc*4.;vec3 ev=mix(envIn(vW,R,ro)*uInX*ao,rc,clamp(rf.a,0.,1.));
- o=enc(al*Z*ao*1.12*(1.-F)+ev*F);}`;
-const m = (vs, fs, o = {}) => { const { defs, order, add, ...r } = o; const M = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: (defs || '') + vs, fragmentShader: (defs || '') + fs.replace('void main(){vec3 N=normalize(vN),V', '\nvec3 vM_=vec3(0.);void main(){vec3 N=normalize(vN),V'), uniforms: { ...U, uMO: { value: new T.Vector4(-1, 0, 0, 0) } }, ...r }); M.userData = { order: order || 0, add }; return M; };
+ vec3 Z=zone(vW.x);float vn=dot(N,V),x=1.-clamp(vn,0.,1.),F=(cl?.13:.04)+(cl?.62:.3)*x*x*x;vec3 R=N*(2.*vn)-V;
+ vec2 su=gl_FragCoord.xy/uRes+N.xz*.02;vec4 rf=textureLod(uRef,su,1.2+ro*5.)*.6+textureLod(uRef,su,3.+ro*4.)*.4;vec3 rc=rf.rgb/max(rf.a,.02);rc=rc*rc*4.;vec3 ev=mix(envIn(vW,R,ro,Z)*(uInX*ao),rc,clamp(rf.a,0.,1.));
+ o=enc(al*Z*(uInX*ao*1.12*(1.-F))+ev*F);}`;
+const m = (vs, fs, o = {}) => { const { defs, order, add, ...r } = o; const M = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: (defs || '') + vs, fragmentShader: (defs || '') + fs, uniforms: { ...U, uMO: { value: new T.Vector4(-1, 0, 0, 0) }, uUS: { value: 1 } }, ...r }); M.userData = { order: order || 0, add }; return M; };
 const PM = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor }, ADD = { ...PM, blendDst: T.OneFactor };
-const inst = (mo, defs = '#define INST\n', extra) => { const x = m(VERT, SOLID, { defs, ...extra }); if (mo) x.uniforms.uMO.value.set(...mo); return x; };
+const inst = (mo, defs = '#define INST\n', extra) => { const x = m(VERT, SOLID, { defs, ...extra }); if (mo) { x.uniforms.uMO.value.set(...mo); if (mo[3] === 1) x.uniforms.uUS.value = 1 / 1.4; } return x; };
 
 const BILL = `precision highp float;in vec3 position;in mat4 instanceMatrix;in vec3 instanceColor;uniform mat4 viewMatrix,projectionMatrix;out vec2 v;out vec3 c;out float t;void main(){vec4 p=viewMatrix*vec4(instanceMatrix[3].xyz,1.);p.xy+=position.xy*vec2(instanceMatrix[0][0],instanceMatrix[1][1]);v=position.xy*2.;c=instanceColor;t=instanceMatrix[0][3];gl_Position=projectionMatrix*p;}`;
 const RIB = `precision highp float;in vec3 position;in mat4 instanceMatrix;in vec3 instanceColor;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 uCam;out vec2 v;out vec3 c;void main(){vec3 a=instanceMatrix[0].xyz,b=instanceMatrix[1].xyz,p=mix(a,b,position.y),s=normalize(cross(b-a,uCam-p));float w=mix(instanceMatrix[0][3],instanceMatrix[1][3],position.y);p+=s*position.x*w*1.5;v=vec2(position.x,position.y);c=instanceColor;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`;
 const FLAT = `precision highp float;in vec3 position;in vec2 uv;in mat4 instanceMatrix;in vec3 instanceColor;uniform mat4 viewMatrix,projectionMatrix;out vec2 v;out vec3 c;out float t;void main(){mat4 I=instanceMatrix;t=I[0][3];I[0][3]=0.;v=uv;c=instanceColor;gl_Position=projectionMatrix*viewMatrix*I*vec4(position,1.);}`;
 export const mats = () => ({
-  solidIn: m(VERT, SOLID), solidOut: m(VERT, SOLID, { defs: '#define OUTS\n', order: .5 }), rail: m(VERT, SOLID, { defs: '#define RAIL\n' }), floor: m(VERT, FLOORF),
-  glass: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;in vec3 vM;flat in float vL;out vec4 o;void main(){vec3 N=normalize(vN),V=normalize(uCam-vW);if(!gl_FrontFacing)N=-N;float nv=clamp(abs(dot(N,V)),0.,1.),F=.035+.9*pow(1.-nv,5.);vec3 R=reflect(-V,N);bool in_=abs(vW.z)<15.05;vec3 e=in_?envIn(vW,R,.16)*uInX*(1.-.7*smoothstep(.3,.8,abs(N.y))):envOut(R,.05);vec3 t=vC*zone(vW.x)*uInX*.05;float a=.055+F*.55;o=vec4(tm(e*F*.9+t)*(.24+F),a*.7);}`, { ...PM, side: T.DoubleSide, order: 3 }),
+  solidIn: m(VERT, SOLID), solidMir: m(VERT, SOLID, { defs: '#define MIR\n' }), solidOut: m(VERT, SOLID, { defs: '#define OUTS\n', order: .5 }), rail: m(VERT, SOLID, { defs: '#define RAIL\n' }), floor: m(VERT, FLOORF),
+  glass: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;void main(){vec3 N=normalize(vN),V=normalize(uCam-vW);float vn=dot(N,V),F=.035+.9*pw5(1.-clamp(abs(vn),0.,1.));vec3 R=N*(2.*vn)-V,Z=zone(vW.x);bool in_=abs(vW.z)<15.05;vec3 e=in_?envGl(vW,R,Z)*(uInX*(1.-.7*sst(abs(N.y)*2.-.6))):envOut(R,.05);vec3 t=vC*Z*(uInX*.05);float a=.0385+F*.385;o=vec4(tm(e*F*.9+t)*(.24+F),a)*(2.-a);}`, { ...PM, order: 3 }), // ด้านหน้าและด้านหลังแผ่นสะท้อนเหมือนกัน จึงรวมสองชั้นในครั้งเดียว
+  pre: m(`precision highp float;in vec3 position;uniform mat4 modelMatrix,viewMatrix,projectionMatrix;invariant gl_Position;void main(){vec4 p=vec4(position,1.);p=modelMatrix*p;gl_Position=projectionMatrix*viewMatrix*p;}`, `precision mediump float;out vec4 o;void main(){o=vec4(1.);}`, { colorWrite: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 1 }),
   decal: m(`precision highp float;in vec3 position,normal,color;in vec2 uv;in float aE;uniform mat4 modelMatrix,viewMatrix,projectionMatrix;out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;out float vE;void main(){vec4 p=modelMatrix*vec4(position,1.);vW=p.xyz;vN=normal;vC=color;vU=uv;vE=aE;gl_Position=projectionMatrix*viewMatrix*p;}`,
-    COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;in float vE;out vec4 o;uniform sampler2D uDec;void main(){vec4 d=texture(uDec,vU);if(d.a<.02)discard;d.rgb/=max(d.a,.01);vec3 al=d.rgb*d.rgb*vC,V=normalize(uCam-vW),N=normalize(vN);bool in_=abs(vW.z)<15.4;vec3 E=in_?zone(vW.x)*uInX*(.72+.28*N.y)*.95:uAmb*.8+uSunC*max(dot(N,uSunD),0.)*.8;vec3 R=reflect(-V,N);vec3 c=al*E+(in_?envIn(vW,R,.3)*uInX:envOut(R,.3))*.05;c=mix(c,al*2.6,vE);if(!in_)c=fogit(c,vW);o=vec4(tm(c),d.a);}`, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, order: 2 }),
+    COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;in float vE;out vec4 o;uniform sampler2D uDec;void main(){vec4 d=texture(uDec,vU);if(d.a<.02)discard;d.rgb/=max(d.a,.01);vec3 al=d.rgb*d.rgb*vC,V=normalize(uCam-vW),N=normalize(vN);bool in_=abs(vW.z)<15.4;vec3 Z=zone(vW.x),E=in_?Z*(uInX*(.72+.28*N.y)*.95):uAmb*.8+uSunC*max(dot(N,uSunD),0.)*.8;vec3 R=reflect(-V,N);vec3 c=al*E+(in_?envIn(vW,R,.3,Z)*uInX:envOut(R,.3))*.05;c=mix(c,al*2.6,vE);if(!in_)c=fogit(c,vW);o=vec4(tm(c),d.a);}`, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, order: 2 }),
   sky: m(`precision highp float;in vec3 position;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 uCam;out vec3 d;void main(){d=position;vec4 p=projectionMatrix*viewMatrix*vec4(position*380.+uCam,1.);gl_Position=p;}`, COMMON + `in vec3 d;out vec4 o;void main(){vec3 R=normalize(d);vec3 c=sky(R);vec2 q=R.xz/(max(R.y,.0)+.16);vec4 n=texture(uDet,vec3(q*.055,7.)),n2=texture(uDet,vec3(q*.17+.3,7.));float k=smoothstep(.5,.78,n.r*.68+n2.g*.36)*smoothstep(.0,.16,R.y);c=mix(c,uSkyH*.75+uSunC*(.32+.5*pow(max(dot(R,uSunD),0.),3.)),k*.72);o=enc(c);}`, { side: T.BackSide, depthWrite: false }),
   leaf: m(`precision highp float;in vec3 position,normal;in vec4 color,aB;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;centroid out vec2 vB;void main(){vW=position;vN=normal;vC=color.rgb*color.rgb;vU=uv;vB=aB.xy;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;out vec4 o;uniform sampler2D uWaf;void main(){vec4 d=texture(uWaf,vU);float a=(d.a-.42)/max(fwidth(d.a),.001)+.5;if(a<.1)discard;vec3 N=normalize(vN),V=normalize(uCam-vW);float ao=vB.x*vB.x,nl=dot(N,uSunD);vec3 al=vC*(.55+d.g*.9);vec3 c=al*(uSunC*(max(nl*.72+.28,0.)*vB.y+pow(max(dot(-V,uSunD),0.),4.)*.5*vB.y)+uAmb*(.66+.34*N.y)*ao*1.15);o=vec4(tm(fogit(c,vW)),clamp(a,0.,1.));}`, { side: T.DoubleSide, alphaToCoverage: true, order: .6 }),
-  ceil: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;in vec3 vM;flat in float vL;out vec4 o;void main(){float d=length(uCam-vW),b=.02+d*.0015;float p=panel(vW.xz,b);vec2 g=abs(fract(vW.xz/vec2(1.5,1.25))-.5);float j=smoothstep(.47,.49,max(g.x,g.y));vec3 c=zone(vW.x)*uInX*mix(.42*(1.-j*.5),3.4,p);o=enc(c);}`),
+  ceil: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;void main(){float d=length(uCam-vW),b=.02+d*.0015;float p=panel(vW.xz,max(b,length(fwidth(vW.xz))*.6));vec2 g=abs(fract(vW.xz/vec2(1.5,1.25))-.5);float j=smoothstep(.47,.49,max(g.x,g.y));vec3 c=zone(vW.x)*uInX*mix(.42*(1.-j*.5),3.4,p);o=enc(c);}`),
   comp: m(`precision highp float;in vec3 position;out vec2 v;uniform vec2 uScl;void main(){v=(position.xy*.5+.5)*uScl;gl_Position=vec4(position.xy,0.,1.);}`, `precision highp float;uniform sampler2D uCol;uniform highp sampler2D uDep;in vec2 v;out vec4 o;void main(){o=vec4(texture(uCol,v).rgb,1.);gl_FragDepth=texture(uDep,v).r;}`, { depthFunc: T.AlwaysDepth, order: -10 }),
   // วัตถุขยับ
   paint: inst(MATS_(0, .34, 0, 0)), metal: inst(MATS_(1, .22, 0, 1)), mirror: inst(MATS_(1, .04, 0, 7)), hot: inst(MATS_(0, 1, 1, 7)), multi: inst(null), multiOut: inst(null, '#define INST\n#define OUTS\n'), wafer: inst(MATS_(1, .16, 0, 7), '#define INST\n#define WAFER\n'), copper: inst(MATS_(1, .2, 0, 7), '#define INST\n#define WAFER\n'),
@@ -98,7 +123,7 @@ export const mats = () => ({
   shade: m(FLAT, COMMON + `in vec2 v;in vec3 c;in float t;out vec4 o;void main(){float r=length(v*2.-1.);float a=smoothstep(1.,.15,r)*c.r*.62;o=vec4(0.,0.,0.,a);}`, { ...PM, order: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   spill: m(FLAT, COMMON + `in vec2 v;in vec3 c;in float t;out vec4 o;uniform sampler2D uSpill;void main(){float g=texture(uSpill,vec2((clamp(v.x,.02,.98)+t)/16.,1.-v.y)).r;g*=g;o=vec4(c*g*.8,0.);}`, { ...ADD, order: 1, add: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
   pad: m(FLAT, COMMON + `in vec2 v;in vec3 c;in float t;out vec4 o;void main(){vec2 p=abs(v*2.-1.);vec2 w=fwidth(v*2.)*1.2;vec2 e=smoothstep(1.-w*(t>.5?2.6:1.9),1.-w*1.,p);float a=max(e.x,e.y);vec2 q=v*2.-1.;float dash=step(.42,fract((p.x>p.y*1.0?q.y:q.x)*4.+.25));a*=t>.5?step(.74,min(p.x,p.y))*1.6:dash;float pl=max(step(p.x,w.x*1.1)*step(p.y,.11),step(p.y,w.y*1.1)*step(p.x,.11*w.x/w.y));if(t<.5)a=max(a,pl);a=clamp(a*c.r,0.,1.);vec3 k=t>.5?vec3(1.,.68,.12):vec3(.26,.36,.38);a*=t>.5?.95:.62;o=vec4(k*a,a);}`, { ...PM, order: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
-  glowlit: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;in vec3 vM;flat in float vL;out vec4 o;void main(){float g=vB.y*vB.y;o=vec4(pow(max(vC*g*(.85-vM.x*.4),vec3(0.)),vec3(.6)),0.);}`, { defs: '#define INST\n#define GLW\n', ...ADD, order: 1, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -6 }),
+  glowlit: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;void main(){float g=vB.y*vB.y;o=vec4(pow(max(vC*g*(.85-vM.x*.4),vec3(0.)),vec3(.6)),0.);}`, { defs: '#define INST\n#define GLW\n', ...ADD, order: 1, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -6 }),
   text: m(`precision highp float;in vec3 position;in vec2 uv;uniform mat4 modelMatrix,viewMatrix,projectionMatrix;out vec2 v;out vec3 w;void main(){v=uv;vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`, COMMON + `in vec2 v;in vec3 w;out vec4 o;uniform sampler2D uMap;void main(){vec4 d=texture(uMap,v);bool i=abs(w.z)<15.05;vec3 e=i?zone(w.x)*uInX:uAmb+uSunC*.4+uNight*.35;o=vec4(tm(d.rgb/max(d.a,.01)*d.rgb/max(d.a,.01)*e),d.a);}`, { transparent: true, depthWrite: false, order: 2, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
 });
 function MATS_(...a) { return a; }
@@ -108,3 +133,11 @@ export const MODES = {
   night: { name: 'กลางคืน', sun: [.10, .14, .24], top: [.012, .022, .06], hor: [.06, .085, .17], amb: [.055, .08, .15], fog: [.05, .07, .14], night: 1, inx: .8, exp: .9 },
 };
 export function setMode(k) { const q = MODES[k]; U.uSunC.value.setRGB(...q.sun); U.uSkyT.value.setRGB(...q.top); U.uSkyH.value.setRGB(...q.hor); U.uAmb.value.setRGB(...q.amb); U.uFog.value.setRGB(...q.fog); U.uNight.value = q.night; U.uInX.value = q.inx; U.uExp.value = q.exp; }
+
+// ตารางสำเร็จรูปแทนสูตรที่เคยคิดใหม่ทุกพิกเซล: สีไฟตามแนวโรงงาน และแผงไฟเพดานหนึ่งช่อง (3 x 2.5 เมตร)
+export function luts() {
+  const st = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }, n = 2048, z = new Uint8Array(n * 4), mid = (MAT_X1 + FAB_X0 - 1) / 2;
+  for (let i = 0; i < n; i++) { const x = ((i + .5) / n - .5) * ZW, y = st(Y0 - .3, Y0 + .3, x) * (1 - st(Y1 - .3, Y1 + .3, x)), a = x < mid ? [1, .9, .78] : [.97, 1, 1.05]; [1.24, .93, .44].forEach((v, k) => z[i * 4 + k] = Math.round((a[k] + (v - a[k]) * y) / 1.3 * 255)); z[i * 4 + 3] = 255; }
+  const P = 128, d = new Uint8Array(P * P * 4), cov = (i, p, w) => { let s = 0; for (let k = 0; k < 16; k++) s += Math.abs((i + (k + .5) / 16) / P - .5) * p < w; return s / 16; }; for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) { const v = cov(x, 3, .6) * cov(y, 2.5, 1.06) * 255; d.fill(v, (y * P + x) * 4, (y * P + x) * 4 + 4); }
+  const t = (a, w, h, mip) => { const t = new T.DataTexture(a, w, h, T.RGBAFormat); t.magFilter = T.LinearFilter; t.minFilter = mip ? T.LinearMipmapLinearFilter : T.LinearFilter; t.generateMipmaps = mip; if (mip) t.wrapS = t.wrapT = T.RepeatWrapping; t.needsUpdate = true; return t; }; U.uZon.value = t(z, n, 1, false); U.uPan.value = t(d, P, P, true);
+}

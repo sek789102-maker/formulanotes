@@ -26,6 +26,8 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        // จอ 90–144 Hz: ขอ 60 Hz ให้จังหวะภาพสม่ำเสมอ และไม่ร้อนจนเครื่องลดความเร็วเอง
+        WindowManager.LayoutParams lp = getWindow().getAttributes(); lp.preferredRefreshRate = 60f; getWindow().setAttributes(lp);
         web = new WebView(this);
         web.setBackgroundColor(0xFF20282C);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);

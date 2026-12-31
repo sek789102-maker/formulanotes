@@ -1,7 +1,11 @@
 // ระบบจำลองโรงงาน ไม่ผูกกับกราฟิก จึงทดสอบแยกได้
 import { RES, MACH, ORDER, NODES, NODE_ORDER, ROUTES, CUST, UPG, CAPS, CLEAN, QUESTS, ROW_ORDER, portPos, murphy } from './data.js';
 
+import { tr } from './i18n.js';
+
 export const VERSION = 1;
+// ข้อความเหตุการณ์ สร้างตอนแสดงผล จึงเปลี่ยนตามภาษาได้ (e.text คือเซฟรุ่นเก่า)
+export const evText = e => e.text || (e.res ? tr(`${RES[e.res].name}ขาดแคลน ราคาขึ้น 2.5 เท่า`, `${RES[e.res].name} shortage: price up 2.5 times`) : e.node ? tr(`${NODES[e.node].product}ขาดตลาด ราคาขึ้น 40%`, `${NODES[e.node].name} ${NODES[e.node].product} shortage: price up 40%`) : e.hit ? tr(`ไฟตก! ${MACH[e.hit].name}สุขภาพลดลง 30%`, `Power dip! ${MACH[e.hit].name} lost 30% health`) : tr(`รัฐบาลให้เงินส่งเสริมเซมิคอนดักเตอร์ ${e.gift.toFixed(1)} ล้าน`, `The government granted $${e.gift.toFixed(1)}M to support semiconductors`));
 export function newGame(free = false) {
   const s = {
     v: VERSION, free, t: 0, money: free ? 99999 : 64, res: { sand: 0, carbon: 0, resist: 0, gas: 0, metal: 0, tin: 0 },
@@ -38,7 +42,7 @@ export class Sim {
   wip() { return this.s.items.filter(i => i.kind === 'lot').length; }
 
   // ---------- คำสั่งผู้เล่น ----------
-  pay(c) { if (this.s.money < c) { this.on('toast', { m: 'เงินไม่พอ', bad: 1 }); return false; } this.s.money -= c; return true; }
+  pay(c) { if (this.s.money < c) { this.on('toast', { m: tr('เงินไม่พอ', 'Not enough money'), bad: 1 }); return false; } this.s.money -= c; return true; }
   gain(v, tag) {
     const s = this.s;
     if (s.loan > 0 && tag === 'sale') { const r = Math.min(s.loan, v * 0.2); s.loan -= r; v -= r; if (s.loan < 1e-6) s.loan = 0; }
@@ -46,7 +50,7 @@ export class Sim {
   }
   buyRes(r, packs = 1) {
     const s = this.s, amt = Math.min(RES[r].pack * packs, this.cap() - s.res[r]);
-    if (amt <= 0.01) { this.on('toast', { m: 'คลังเต็มแล้ว', bad: 1 }); return false; }
+    if (amt <= 0.01) { this.on('toast', { m: tr('คลังเต็มแล้ว', 'Storage is full'), bad: 1 }); return false; }
     if (!this.pay(amt * this.resPrice(r))) return false;
     s.res[r] += amt; s.stats.bought[r] = (s.stats.bought[r] || 0) + amt; this.on('buy'); return true;
   }
@@ -69,7 +73,7 @@ export class Sim {
   buyUpg(k) { const l = this.s.upg[k]; if (l >= UPG[k].max || !this.pay(UPG[k].cost[l])) return false; this.s.upg[k]++; this.on('upg', k); return true; }
   accept(id) {
     const s = this.s, i = s.offers.findIndex(o => o.id === id); if (i < 0) return;
-    if (s.orders.length >= this.maxOrders()) return this.on('toast', { m: 'รับงานเต็มแล้ว ส่งงานเก่าก่อน', bad: 1 });
+    if (s.orders.length >= this.maxOrders()) return this.on('toast', { m: tr('รับงานเต็มแล้ว ส่งงานเก่าก่อน', 'Your order book is full. Ship an order first'), bad: 1 });
     const o = s.offers.splice(i, 1)[0]; o.left = o.time; s.orders.push(o); this.on('accept', o);
   }
   reject(id) { this.s.offers = this.s.offers.filter(o => o.id !== id); }
@@ -82,7 +86,7 @@ export class Sim {
     const s = this.s, q = s.chips[node] || 0; if (q < 1) return false; s.chips[node] = 0;
     const v = q * this.price(node) * 0.72; this.gain(v, 'sale'); this.on('spot', { node, q, v }); return true;
   }
-  borrow() { const s = this.s; if (s.loan > 0) return false; s.loan = 24; s.money += 20; this.on('toast', { m: 'ได้เงินกู้ 20 ล้าน คืน 24 ล้านจากยอดขาย' }); return true; }
+  borrow() { const s = this.s; if (s.loan > 0) return false; s.loan = 24; s.money += 20; this.on('toast', { m: tr('ได้เงินกู้ 20 ล้าน คืน 24 ล้านจากยอดขาย', 'You borrowed $20M. Repay $24M from sales') }); return true; }
   buyBare() { if (!this.pay(0.55)) return false; this.s.bare++; this.on('buy'); return true; }
   boost(m, sec) { m.boost = Math.max(m.boost, 0) + sec; }
 
@@ -148,17 +152,17 @@ export class Sim {
   }
   start(m, queue, byType, qn) {
     const s = this.s, M = MACH[m.type]; let it = null; m.st = 'idle'; m.why = '';
-    if (m.health < 1) { m.st = 'block'; m.why = 'เครื่องเสื่อม ต้องซ่อมบำรุง'; return; }
+    if (m.health < 1) { m.st = 'block'; m.why = tr('เครื่องเสื่อม ต้องซ่อมบำรุง', 'Worn out, needs service'); return; }
     const lim = t => 2 * Math.max(1, byType[t]?.length || 0);
-    if (m.type === 'arc') { if (qn('siemens') + s.items.filter(i => i.kind === 'mg' && !i.to).length >= lim('siemens')) { m.why = 'รอเตาซีเมนส์ว่าง'; return; } }
+    if (m.type === 'arc') { if (qn('siemens') + s.items.filter(i => i.kind === 'mg' && !i.to).length >= lim('siemens')) { m.why = tr('รอเตาซีเมนส์ว่าง', 'Waiting for a Siemens reactor'); return; } }
     else {
-      if (!queue.length) { m.why = 'รอชิ้นงาน'; return; }
+      if (!queue.length) { m.why = tr('รอชิ้นงาน', 'Waiting for work'); return; }
       it = queue[0]; for (const j of queue) if (j.kind === 'lot' && j.i > it.i) it = j;
-      if (m.type === 'siemens' && qn('cz') + s.items.filter(i => i.kind === 'poly' && !i.to).length >= lim('cz')) { m.why = 'รอเครื่องดึงผลึกว่าง'; return; }
-      if (m.type === 'cz' && qn('saw') + s.items.filter(i => i.kind === 'ingot' && !i.to).length >= lim('saw')) { m.why = 'รอเลื่อยลวดว่าง'; return; }
-      if (m.type === 'saw' && s.bare > 24) { m.why = 'เวเฟอร์เปล่าเต็มคลัง'; return; }
+      if (m.type === 'siemens' && qn('cz') + s.items.filter(i => i.kind === 'poly' && !i.to).length >= lim('cz')) { m.why = tr('รอเครื่องดึงผลึกว่าง', 'Waiting for a crystal puller'); return; }
+      if (m.type === 'cz' && qn('saw') + s.items.filter(i => i.kind === 'ingot' && !i.to).length >= lim('saw')) { m.why = tr('รอเลื่อยลวดว่าง', 'Waiting for a wire saw'); return; }
+      if (m.type === 'saw' && s.bare > 24) { m.why = tr('เวเฟอร์เปล่าเต็มคลัง', 'Bare wafer storage is full'); return; }
     }
-    for (const r in M.use) if (s.res[r] < M.use[r]) { m.st = 'block'; m.why = 'ขาด' + RES[r].name; m.need = r; return; }
+    for (const r in M.use) if (s.res[r] < M.use[r]) { m.st = 'block'; m.why = tr('ขาด', 'Out of: ') + RES[r].name; m.need = r; return; }
     for (const r in M.use) s.res[r] -= M.use[r];
     m.st = 'run'; m.prog = 0; m.dur = M.dur; m.job = it ? it.id : 0; if (it) it.busy = 1;
   }
@@ -186,10 +190,10 @@ export class Sim {
   }
   event() {
     const s = this.s, r = this.rnd(), un = NODE_ORDER.filter(n => s.nodes[n]);
-    if (r < .5) { const node = un[Math.floor(this.rnd() * un.length)]; s.ev = { node, mul: 1.4, left: 100, text: `${NODES[node].product}ขาดตลาด ราคาขึ้น 40%` }; }
-    else if (r < .75) { const ks = Object.keys(RES), k = ks[Math.floor(this.rnd() * ks.length)]; s.mult[k] = 2.5; s.ev = { res: k, left: 90, text: `${RES[k].name}ขาดแคลน ราคาขึ้น 2.5 เท่า` }; }
-    else if (r < .9 && s.machines.length) { const m = s.machines[Math.floor(this.rnd() * s.machines.length)]; m.health = Math.max(5, m.health - 30); s.ev = { left: 6, text: `ไฟตก! ${MACH[m.type].name}สุขภาพลดลง 30%` }; }
-    else { const v = Math.max(3, this.perMin() * .5); s.money += v; s.ev = { left: 8, text: `รัฐบาลให้เงินส่งเสริมเซมิคอนดักเตอร์ ${v.toFixed(1)} ล้าน` }; }
+    if (r < .5) { const node = un[Math.floor(this.rnd() * un.length)]; s.ev = { node, mul: 1.4, left: 100 }; }
+    else if (r < .75) { const ks = Object.keys(RES), k = ks[Math.floor(this.rnd() * ks.length)]; s.mult[k] = 2.5; s.ev = { res: k, left: 90 }; }
+    else if (r < .9 && s.machines.length) { const m = s.machines[Math.floor(this.rnd() * s.machines.length)]; m.health = Math.max(5, m.health - 30); s.ev = { left: 6, hit: m.type }; }
+    else { const v = Math.max(3, this.perMin() * .5); s.money += v; s.ev = { left: 8, gift: v }; }
     this.on('event', s.ev);
   }
   // เล่นย้อนเวลาที่ปิดเกมไว้ (ไม่เกิน 2 ชม.)

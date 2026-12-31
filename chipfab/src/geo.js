@@ -4,6 +4,8 @@ const _m = new T.Matrix4(), _q = new T.Quaternion(), _e = new T.Euler(), _p = ne
 
 // วัสดุ: [โลหะ, ความหยาบ, เรืองแสง, ชั้นลายพื้นผิว]
 export const LAY = { paint: 0, brush: 1, conc: 2, tile: 3, panel: 4, asph: 5, grass: 6, noise: 7, facade: 8 };
+// ขนาดลายของแต่ละชั้น (คูณไว้ในพิกัดลายตั้งแต่ตอนสร้าง จะได้ไม่ต้องคิดซ้ำทุกจุดยอด)
+export const LSC = [1.4, 1, .22, .833, .833, .5, .35, .1, .0385];
 export const MATS = {
   paint: [0, .36, 0, 0], gloss: [0, .14, 0, 0], matte: [0, .82, 0, 0], metal: [1, .45, 0, 1], dark: [1, .5, 0, 1], chrome: [1, .16, 0, 7], mirror: [1, .04, 0, 7], wall: [0, .5, 0, 4], conc: [0, .74, 0, 2],
   asph: [0, .9, 0, 5], grass: [0, 1, 0, 6], tile: [0, .3, 0, 3], glow: [0, 1, 1, 7], facade: [0, .35, 0, 8], plain: [0, .6, 0, 7],
@@ -79,7 +81,7 @@ export function tess(t, L) {
 export function merge(list) { // list: [{t, x, y, z}] -> ก้อนเดียว เรียงชิ้นใหญ่ก่อน
   let nv = 0, ni = 0; for (const { t } of list) { nv += t.p.length / 3; ni += t.i[0].length + t.i[1].length + t.i[2].length; }
   const p = new Float32Array(nv * 3), n = new Int8Array(nv * 4), c = new Uint8Array(nv * 4), m = new Uint8Array(nv * 4), u = new Float32Array(nv * 2), b = new Uint8Array(nv * 4), I = new Uint32Array(ni); let o = 0; const bs = [];
-  for (const { t, x = 0, y = 0, z = 0 } of list) { const k = t.p.length / 3; bs.push(o); for (let i = 0; i < k; i++) { const j = o + i; p[j * 3] = t.p[i * 3] + x; p[j * 3 + 1] = t.p[i * 3 + 1] + y; p[j * 3 + 2] = t.p[i * 3 + 2] + z; for (let q = 0; q < 3; q++) { n[j * 4 + q] = Math.round(t.n[i * 3 + q] * 127); c[j * 4 + q] = Math.round(Math.sqrt(t.c[i * 3 + q]) * 255); } u[j * 2] = t.u[i * 2]; u[j * 2 + 1] = t.u[i * 2 + 1]; for (let q = 0; q < 4; q++) { m[j * 4 + q] = t.m[i * 4 + q]; b[j * 4 + q] = t.b[i * 4 + q]; } } o += k; }
+  for (const { t, x = 0, y = 0, z = 0 } of list) { const k = t.p.length / 3; bs.push(o); for (let i = 0; i < k; i++) { const j = o + i; p[j * 3] = t.p[i * 3] + x; p[j * 3 + 1] = t.p[i * 3 + 1] + y; p[j * 3 + 2] = t.p[i * 3 + 2] + z; for (let q = 0; q < 3; q++) { n[j * 4 + q] = Math.round(t.n[i * 3 + q] * 127); c[j * 4 + q] = Math.round(Math.sqrt(t.c[i * 3 + q]) * 255); } const ls = LSC[t.m[i * 4 + 3]]; u[j * 2] = t.u[i * 2] * ls; u[j * 2 + 1] = t.u[i * 2 + 1] * ls; for (let q = 0; q < 4; q++) { m[j * 4 + q] = t.m[i * 4 + q]; b[j * 4 + q] = t.b[i * 4 + q]; } } o += k; }
   let w = 0; for (let q = 0; q < 3; q++) { list.forEach(({ t }, li) => { const s = t.i[q], a = bs[li]; for (let i = 0; i < s.length; i++) I[w++] = s[i] + a; }); }
   const g = new T.BufferGeometry(), A = (k, a, s, nz) => g.setAttribute(k, new T.BufferAttribute(a, s, nz)); A('position', p, 3); A('normal', n, 4, true); A('color', c, 4, true); A('aM', m, 4, false); A('uv', u, 2); A('aB', b, 4, true); g.setIndex(new T.BufferAttribute(I, 1)); g.computeBoundingSphere(); return g;
 }
@@ -89,6 +91,7 @@ export function mergeDecals(list, uvOf) {
 }
 export const toGeometry = b => merge([{ t: b.build(0).o }]);
 
+const V = new Float32Array(10), W3 = new Float32Array(3), up = (at, n) => { at.clearUpdateRanges(); at.addUpdateRange(0, n); at.needsUpdate = true; };
 // ชิ้นส่วนเคลื่อนไหวทั้งเกม ใช้ InstancedMesh ร่วมกัน อัปโหลดเฉพาะที่มองเห็น
 export class Dyn {
   constructor(scene, geos, mats) { this.scene = scene; this.geos = geos; this.mats = mats; this.k = {}; this.d = new T.Object3D(); this.col = new T.Color(); }
@@ -103,17 +106,19 @@ export class Dyn {
     for (const key in this.k) {
       const b = this.k[key], g0 = this.geos[b.geo], L = g0.userData.lod || [g0], E = g0.userData.err, R = g0.userData.rad, mt = this.mats[b.mat], add = mt.userData.add; b.ms ||= L.map(() => null);
       if (b.cap < b.list.length) { b.cap = Math.ceil(b.list.length * 1.5) + 4; b.ms = b.ms.map(m => { if (m) { this.scene.remove(m); m.dispose(); } return null; }); }
-      const N = b.n ||= L.map(() => 0); N.fill(0);
+      const N = b.n ||= L.map(() => 0), DM = b.dm ||= L.map(() => 0), DC = b.dc ||= L.map(() => 0); N.fill(0); DM.fill(0); DC.fill(0);
       for (const h of b.list) {
         if (!h.on || !h.vis || add && h.i < .012) continue; let l = 0; if (E) { l = pick(R, h.x, h.y, h.z, Math.max(Math.abs(h.sx), Math.abs(h.sy), Math.abs(h.sz)), E); if (l < 0) continue; }
         let M = b.ms[l]; if (!M) { M = b.ms[l] = new T.InstancedMesh(L[l], mt, b.cap); M.frustumCulled = false; M.instanceMatrix.setUsage(T.DynamicDrawUsage); M.setColorAt(0, this.col); M.instanceColor.setUsage(T.DynamicDrawUsage); M.renderOrder = mt.userData.order || 0; this.scene.add(M); }
         const n = N[l]++, o = n * 16, C = M.instanceColor.array, A = M.instanceMatrix.array;
-        if (b.geo === 'ribbon') { A[o] = h.ax; A[o + 1] = h.ay; A[o + 2] = h.az; A[o + 3] = h.w0; A[o + 4] = h.bx; A[o + 5] = h.by; A[o + 6] = h.bz; A[o + 7] = h.w1; A[o + 15] = 1; }
-        else if (b.geo === 'flare') { A[o] = h.sx; A[o + 5] = h.sy; A[o + 12] = h.x; A[o + 13] = h.y; A[o + 14] = h.z; A[o + 3] = h.tile; A[o + 15] = 1; }
-        else { d.position.set(h.x, h.y, h.z); d.rotation.set(h.rx, h.ry, h.rz); d.scale.set(h.sx, h.sy, h.sz); d.updateMatrix(); d.matrix.toArray(A, o); A[o + 3] = h.tile; }
-        C[n * 3] = h.r * h.i; C[n * 3 + 1] = h.g * h.i; C[n * 3 + 2] = h.b * h.i;
+        const Q = h.q ||= new Float32Array(26); // [0-9] ค่าที่ใช้คำนวณครั้งก่อน [10-25] เมทริกซ์ที่ได้ ของที่ไม่ขยับจึงไม่ต้องคิดซ้ำ
+        if (b.geo === 'ribbon') { Q[10] = h.ax; Q[11] = h.ay; Q[12] = h.az; Q[13] = h.w0; Q[14] = h.bx; Q[15] = h.by; Q[16] = h.bz; Q[17] = h.w1; Q[25] = 1; }
+        else if (b.geo === 'flare') { Q[10] = h.sx; Q[15] = h.sy; Q[22] = h.x; Q[23] = h.y; Q[24] = h.z; Q[13] = h.tile; Q[25] = 1; }
+        else { V[0] = h.x; V[1] = h.y; V[2] = h.z; V[3] = h.rx; V[4] = h.ry; V[5] = h.rz; V[6] = h.sx; V[7] = h.sy; V[8] = h.sz; V[9] = h.tile + 1; let k = 0; while (k < 10 && V[k] === Q[k]) k++; if (k < 10) { Q.set(V); d.position.set(h.x, h.y, h.z); d.rotation.set(h.rx, h.ry, h.rz); d.scale.set(h.sx, h.sy, h.sz); d.updateMatrix(); d.matrix.toArray(Q, 10); Q[13] = h.tile; } }
+        for (let k = 0; k < 16; k++) if (A[o + k] !== Q[k + 10]) { A[o + k] = Q[k + 10]; DM[l] = 1; }
+        W3[0] = h.r * h.i; W3[1] = h.g * h.i; W3[2] = h.b * h.i; for (let k = 0, c = n * 3; k < 3; k++) if (C[c + k] !== W3[k]) { C[c + k] = W3[k]; DC[l] = 1; }
       }
-      b.ms.forEach((M, l) => { if (!M) return; const n = N[l]; M.count = n; M.visible = n > 0; if (n) for (const [at, s] of [[M.instanceMatrix, 16], [M.instanceColor, 3]]) { at.clearUpdateRanges(); at.addUpdateRange(0, n * s); at.needsUpdate = true; } });
+      b.ms.forEach((M, l) => { if (!M) return; const n = N[l]; M.count = n; M.visible = n > 0; if (!n) return; if (DM[l]) up(M.instanceMatrix, n * 16); if (DC[l]) up(M.instanceColor, n * 3); });
     }
   }
 }

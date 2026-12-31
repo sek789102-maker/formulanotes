@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="th"><head><meta charset="utf-8">
-<title>โรงงานชิป EUV</title>
-<meta name="claude:search" content="เกม 3D สร้างโรงงานผลิตชิป ซื้อทรายมาสกัดซิลิคอน ดึงผลึก หั่นเวเฟอร์ ฉายแสง DUV และ EUV ด้วยหยดดีบุก แล้วขายชิปให้บริษัทลูกค้า มีบทเรียน 16 บท ชี้ชิ้นส่วนในเครื่อง และแบบทดสอบ A 3D semiconductor fab tycoon and factory simulation game in Thai, playable on phone, with orbit and walk-through views, guided lessons, labelled machine parts and quizzes.">
+<title data-en="EUV Chip Fab">โรงงานชิป EUV</title>
+<meta name="claude:search" content="เกม 3D สร้างโรงงานผลิตชิป ซื้อทรายมาสกัดซิลิคอน ดึงผลึก หั่นเวเฟอร์ ฉายแสง DUV และ EUV ด้วยหยดดีบุก แล้วขายชิปให้บริษัทลูกค้า มีบทเรียน 16 บท ชี้ชิ้นส่วนในเครื่อง และแบบทดสอบ เลือกภาษาไทยหรืออังกฤษได้ A 3D semiconductor fab tycoon and factory simulation game in Thai and English, playable on phone, with orbit and walk-through views, guided lessons, labelled machine parts and quizzes.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <style>/*CSS*/</style></head>
 <body>
@@ -11,23 +11,24 @@
     <div id="cash"><b id="money">$0</b><span id="rate"></span></div>
     <div id="ev" hidden></div>
     <div id="tools">
-      <button data-a="speed" id="speed" aria-label="ความเร็วเกม">1×</button>
-      <button data-a="walk" id="walkb" aria-label="เดินชมโรงงาน"><svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="2"/><path d="M13 8l-3 5 3 3v6M10 13l-2 4-3 4M12 9l4 3 3-1M11 8L7 10v3"/></svg></button>
-      <button data-a="menu" aria-label="เมนู"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <button data-a="speed" id="speed" aria-label="ความเร็วเกม" data-en="Game speed">1×</button>
+      <button data-a="walk" id="walkb" aria-label="เดินชมโรงงาน" data-en="Walk around the fab"><svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="2"/><path d="M13 8l-3 5 3 3v6M10 13l-2 4-3 4M12 9l4 3 3-1M11 8L7 10v3"/></svg></button>
+      <button data-a="menu" aria-label="เมนู" data-en="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
   </header>
   <button id="quest" data-a="quest" hidden></button>
   <div id="flow"></div>
   <nav id="nav"></nav>
-  <section id="panel" hidden><div id="ph"><h2 id="pt"></h2><button data-a="close" aria-label="ปิด"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="pb"></div></section>
+  <section id="panel" hidden><div id="ph"><h2 id="pt"></h2><button data-a="close" aria-label="ปิด" data-en="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="pb"></div></section>
 </div>
-<div id="walkui" hidden><div id="joy"><i></i></div><button data-a="walk" id="exitwalk">กลับมุมบน</button><button data-a="inspect" id="inspect" hidden></button></div>
+<div id="walkui" hidden><div id="joy"><i></i></div><button data-a="walk" id="exitwalk" data-en="Back to overview">กลับมุมบน</button><button data-a="inspect" id="inspect" hidden></button></div>
 <div id="pins"></div><div id="tip" hidden></div>
 <section id="tour" hidden></section>
 <div id="mini" hidden></div>
 <div id="toasts" aria-live="polite"></div>
 <div id="load"><div><i id="lbar"></i></div></div>
-<div id="title"><div id="tbox"><h1>โรงงานชิป EUV</h1><p>เริ่มจากทรายหนึ่งกอง จบที่ชิป 1.4 นาโนเมตร</p><div id="tb"></div></div></div>
+<div id="title"><div id="tl"></div><div id="tbox"><h1 data-en="EUV Chip Fab">โรงงานชิป EUV</h1><p data-en="Start with a pile of sand. End with a 1.4 nanometre chip">เริ่มจากทรายหนึ่งกอง จบที่ชิป 1.4 นาโนเมตร</p><div id="tb"></div></div></div>
 <div id="dlg" hidden></div>
+<div id="fps" hidden></div>
 <script>/*JS*/</script>
 </body></html>

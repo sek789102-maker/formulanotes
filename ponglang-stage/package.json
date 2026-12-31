@@ -1,0 +1,1 @@
+{"name":"ponglang-stage","private":true,"version":"1.0.0","scripts":{"build":"node build.mjs","apk":"npm run build && ./build-apk.sh"},"dependencies":{"esbuild":"^0.28.2","three":"^0.188.0"}}

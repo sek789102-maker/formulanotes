@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.sek789102.chipfab'
     compileSdk 35
-    defaultConfig { applicationId 'com.sek789102.chipfab'; minSdk 26; targetSdk 35; versionCode 1; versionName '0.1.0' }
+    defaultConfig { applicationId 'com.sek789102.chipfab'; minSdk 26; targetSdk 35; versionCode 2; versionName '0.2.0' }
     // กุญแจทดสอบสำหรับติดตั้งเอง ห้ามใช้ขึ้น Play Store
     signingConfigs { test { storeFile file('../test.keystore'); storePassword 'android'; keyAlias 'test'; keyPassword 'android' } }
     buildTypes { release { minifyEnabled false; signingConfig signingConfigs.test } }

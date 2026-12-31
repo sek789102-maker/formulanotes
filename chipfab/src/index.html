@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="th"><head><meta charset="utf-8">
 <title>โรงงานชิป EUV</title>
-<meta name="claude:search" content="เกม 3D สร้างโรงงานผลิตชิป ซื้อทรายมาสกัดซิลิคอน ดึงผลึก หั่นเวเฟอร์ ฉายแสง DUV และ EUV ด้วยหยดดีบุก แล้วขายชิปให้บริษัทลูกค้า A 3D semiconductor fab tycoon and factory simulation game in Thai, playable on phone, with orbit and walk-through views.">
+<meta name="claude:search" content="เกม 3D สร้างโรงงานผลิตชิป ซื้อทรายมาสกัดซิลิคอน ดึงผลึก หั่นเวเฟอร์ ฉายแสง DUV และ EUV ด้วยหยดดีบุก แล้วขายชิปให้บริษัทลูกค้า มีบทเรียน 16 บท ชี้ชิ้นส่วนในเครื่อง และแบบทดสอบ A 3D semiconductor fab tycoon and factory simulation game in Thai, playable on phone, with orbit and walk-through views, guided lessons, labelled machine parts and quizzes.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <style>/*CSS*/</style></head>
 <body>
@@ -22,8 +22,11 @@
   <section id="panel" hidden><div id="ph"><h2 id="pt"></h2><button data-a="close" aria-label="ปิด"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="pb"></div></section>
 </div>
 <div id="walkui" hidden><div id="joy"><i></i></div><button data-a="walk" id="exitwalk">กลับมุมบน</button><button data-a="inspect" id="inspect" hidden></button></div>
+<div id="pins"></div><div id="tip" hidden></div>
+<section id="tour" hidden></section>
 <div id="mini" hidden></div>
 <div id="toasts" aria-live="polite"></div>
+<div id="load"><div><i id="lbar"></i></div></div>
 <div id="title"><div id="tbox"><h1>โรงงานชิป EUV</h1><p>เริ่มจากทรายหนึ่งกอง จบที่ชิป 1.4 นาโนเมตร</p><div id="tb"></div></div></div>
 <div id="dlg" hidden></div>
 <script>/*JS*/</script>

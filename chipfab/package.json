@@ -1,17 +1,22 @@
 {
   "name": "chipfab",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
     "test": "node --test tools/sim.test.mjs",
-    "balance": "node tools/balance.mjs"
+    "balance": "node tools/balance.mjs",
+    "bake": "Q=2.5 node tools/bake.mjs",
+    "perf": "node tools/perf.mjs"
   },
   "dependencies": {
     "@fontsource/chakra-petch": "^6.0.2",
     "@fontsource/ibm-plex-sans-thai": "^6.0.0",
     "esbuild": "^0.28.2",
     "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "meshoptimizer": "^1.3.0"
   }
 }

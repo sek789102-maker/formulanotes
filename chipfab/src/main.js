@@ -15,8 +15,8 @@ let ac; const snd = (f, d = .12, type = 'sine', v = .06, to) => { if (!opt.sound
 const chord = (...n) => n.forEach((f, i) => setTimeout(() => snd(f, .28, 'triangle', .07), i * 80));
 
 const world = new World($('gl')); let sim, playing = false, speed = 1, tab = null, bay = null, selId = 0, key = '';
-function setQ(q) { opt.q = q; world.q = { auto: 1, high: 1.2, low: .7 }[q]; world.n = opt.s ?? (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent) ? 5 : 0); world.resize(); }
-world.onN = n => { opt.s = n; store.set('chipfab.opt', opt); };
+function setQ(q) { opt.q = q; world.q = { auto: 1, high: 1.2, low: .7 }[q]; world.n = opt.lv ?? (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent) ? 5 : 0); world.resize(); }
+world.onN = n => { opt.lv = n; store.set('chipfab.opt', opt); };
 function toast(m, c = '') { const d = document.createElement('div'); d.className = c; d.textContent = m; $('toasts').append(d); while ($('toasts').children.length > 3) $('toasts').firstChild.remove(); setTimeout(() => d.remove(), 3200); }
 function pop(txt, x, y, z) { const p = world.project(x, y, z); if (!p || !playing) return; const d = document.createElement('div'); d.className = 'pop'; d.textContent = txt; d.style.left = p[0] - 30 + 'px'; d.style.top = p[1] + 'px'; document.body.append(d); setTimeout(() => d.remove(), 1700); }
 

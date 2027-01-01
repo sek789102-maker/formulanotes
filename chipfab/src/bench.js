@@ -30,11 +30,11 @@ export class Bench {
     else if (k === 'rest') { W.auto = false; W.frame(this.sim, 0); run = () => W.still(); }
     else {
       // เตรียมเฟรมสดหนึ่งเฟรมให้ของทุกชิ้นพร้อม แล้ววาดซ้ำเฉพาะส่วนที่อยากรู้
-      W.n = k === 'live1' ? 1 : 5; W.auto = true; W.front = W.job = null; W.rest = -1; W.frame(this.sim, 0); run = () => W.live();
-      if (k === 'tri' || k === 'mir') { const K = W.KL; if (k === 'mir') tg = W.rl; else { tg = this.tiny ||= W.fb[0].clone(); tg.setSize(16, 16); } const L = k === 'mir' ? [W.rf] : [W.rf, W.st, W.dy]; W.comp.visible = false; run = () => { r.setRenderTarget(tg); r.clear(); for (const S of L) r.render(S, K); }; if (k === 'tri') { r.info.reset(); run(); this.tri = r.info.render.triangles; } } // ช่องเล็กจิ๋ว: เหลือแต่ค่าเรขาคณิต แทบไม่มีค่าลงสี
+      W.n = k === 'live1' ? 1 : 5; W.sc = k === 'live1' ? 1 : .5; W.auto = true; W.front = W.job = null; W.rest = -1; W.frame(this.sim, 0); run = () => W.live();
+      if (k === 'tri' || k === 'mir') { const K = W.KL; if (k === 'mir') tg = W.rl; else { tg = this.tiny ||= W.fb[0].clone(); tg.setSize(16, 16); } const L = k === 'mir' ? [W.rf] : [W.rf, W.all]; W.comp.visible = false; run = () => { r.setRenderTarget(tg); r.clear(); for (const S of L) r.render(S, K); }; if (k === 'tri') { r.info.reset(); run(); this.tri = r.info.render.triangles; } } // ช่องเล็กจิ๋ว: เหลือแต่ค่าเรขาคณิต แทบไม่มีค่าลงสี
     }
     let t = 0, n = 1; const go = n => { const a = performance.now(); for (let i = 0; i < n; i++) run(); end(); return performance.now() - a; }; run(); end(); t = go(1); n = Math.max(1, Math.min(12, Math.round(150 / Math.max(t, 1)))); if (n > 1) t = go(n) / n;
-    W.comp.visible = true; W.n = n0; W.auto = a0; W.front = W.job = null; W.rest = 0; return t;
+    W.comp.visible = true; W.n = n0; W.sc = 0; W.auto = a0; W.front = W.job = null; W.rest = 0; return t;
   }
   close() { this.w.setWalk(false); this.w.front = this.w.job = null; this.tiny?.dispose(); this.tiny?.depthTexture?.dispose(); }
 }

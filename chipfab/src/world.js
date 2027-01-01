@@ -36,16 +36,23 @@ function pack(L) {
   for (const k in A) { const a = A[k], z = a.itemSize, o = new a.array.constructor(ord.length * z); for (let i = 0, j = 0; i < ord.length; i++) for (let q = 0; q < z; q++) o[j++] = a.array[ord[i] * z + q]; at[k] = new T.BufferAttribute(o, z, a.normalized); }
   return L.map(g => { if (seen.has(g)) return seen.get(g); const n = new T.BufferGeometry(), I = g.index.array, J = new (ord.length < 65535 ? Uint16Array : Uint32Array)(I.length); for (let i = 0; i < I.length; i++) J[i] = map[I[i]]; for (const k in at) n.setAttribute(k, at[k]); n.setIndex(new T.BufferAttribute(J, 1)); n.boundingSphere = g.boundingSphere; n.userData = g.userData; seen.set(g, n); return n; });
 }
-const AX = ['x', 'z', 'y', 'd', 'az', 'el'], LOOK = 24, STRIPS = 6, TASKS = STRIPS + 1, HOLD = .1, eqM = (a, b) => a.elements.every((v, i) => Math.abs(v - b.elements[i]) < 1e-6);
+// โมเดลหยาบมากสำหรับเงาสะท้อนบนพื้นตอนกล้องขยับ ซึ่งเบลออยู่แล้ว: รวมจุดยอดในช่องลูกบาศก์ขนาด c เมตรที่หันด้านเดียวกันเป็นจุดเดียว
+const rough = (g, c) => {
+  const P = g.attributes.position.array, N = g.attributes.normal, n3 = N.itemSize, NA = N.array, I = g.index.array, r0 = g.drawRange.start, r1 = Math.min(I.length, r0 + g.drawRange.count), K = new Map(), C = new Map(), id = (m, k) => { let v = m.get(k); if (v === undefined) m.set(k, v = m.size); return v; }, rep = [], cel = new Map(), o = [], seen = new Set();
+  const at = v => { let e = cel.get(v); if (e) return e; const k = [0, 1, 2].map(i => Math.round(P[v * 3 + i] / c)).join(), a = [0, 1, 2].map(i => NA[v * n3 + i]), m = a.reduce((b, x, i) => Math.abs(x) > Math.abs(a[b]) ? i : b, 0), q = id(K, k + '|' + m + (a[m] > 0)); if (rep[q] === undefined) rep[q] = v; cel.set(v, e = [id(C, k), rep[q]]); return e; };
+  for (let i = r0; i < r1; i += 3) { const a = at(I[i]), b = at(I[i + 1]), d = at(I[i + 2]); if (a[0] === b[0] || b[0] === d[0] || a[0] === d[0]) continue; const k = a[1] + ',' + b[1] + ',' + d[1]; if (seen.has(k)) continue; seen.add(k); o.push(a[1], b[1], d[1]); }
+  const s = share(g, new T.BufferAttribute(new Uint32Array(o), 1)); return o.length ? pack([s])[0] : s;
+};
+const AX = ['x', 'z', 'y', 'd', 'az', 'el'], LOOK = 24, STRIPS = 6, TASKS = STRIPS + 1, HOLD = .05, eqM = (a, b) => a.elements.every((v, i) => Math.abs(v - b.elements[i]) < 1e-6);
 
 // ระดับภาพตอนกล้องขยับ (สัดส่วนความกว้างเทียบกับภาพนิ่ง)  ระดับ 0 = แสงเต็มและคมเท่าภาพนิ่ง สำหรับเครื่องแรง  ระดับอื่นใช้แสงแบบเบา
-export const LIVE = [1, 1, .85, .72, .6, .5, .42, .36];
+export const LIVE = [1, 1, .85, .76, .68, .6, .54, .48, .42];
 
 export class World {
   constructor(canvas) {
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); r.autoClear = false; r.outputColorSpace = T.LinearSRGBColorSpace; r.info.autoReset = false;
-    this.cam = new T.PerspectiveCamera(40, 1, .3, 420); this.c = { x: -20, z: 1, y: 1, d: 62, az: 0, el: .8 }; this.g = { ...this.c }; this.time = 0; this.walk = null; this.st = new T.Scene(); this.rf = new T.Scene(); this.rf.scale.y = -1; this.dy = new T.Scene(); for (const s of [this.st, this.rf, this.dy]) { s.updateMatrix(); s.matrixAutoUpdate = false; } /* ของนิ่งไม่ต้องคำนวณตำแหน่งซ้ำทุกเฟรม */ this.m = mats(); for (const k in this.m) this.m[k].name = k; this.mode = 'dusk'; setMode(this.mode); this.mm = new Map();
-    this.boxes = []; this.lives = new Map(); this.mm = new Map(); this.carr = new Map(); this.trucks = []; this.pads = []; this.geos = {}; this.big = []; this.auto = true; this.n = 5; this.rest = 0; this.ver = 1; this.fr = new T.Frustum(); this.pm = new T.Matrix4(); this.last = new T.Matrix4(); this.ray = new T.Raycaster(); this.sph = new T.Sphere(); this.q = 1; this.gov = { n: 0, s: 0, hold: 0 }; this.ratio = 1;
+    this.cam = new T.PerspectiveCamera(40, 1, .3, 420); this.c = { x: -20, z: 1, y: 1, d: 62, az: 0, el: .8 }; this.g = { ...this.c }; this.time = 0; this.walk = null; this.st = new T.Scene(); this.rf = new T.Scene(); this.rf.scale.y = -1; this.dy = new T.Scene(); this.all = new T.Scene(); this.all.add(this.st, this.dy); for (const s of [this.st, this.rf, this.dy, this.all]) { s.updateMatrix(); s.matrixAutoUpdate = false; } /* ของนิ่งไม่ต้องคำนวณตำแหน่งซ้ำทุกเฟรม */ this.m = mats(); for (const k in this.m) this.m[k].name = k; this.mode = 'dusk'; setMode(this.mode); this.mm = new Map();
+    this.boxes = []; this.lives = new Map(); this.mm = new Map(); this.carr = new Map(); this.trucks = []; this.pads = []; this.geos = {}; this.big = []; this.auto = true; this.n = 5; this.rest = this.wait = 0; this.ver = 1; this.fr = new T.Frustum(); this.pm = new T.Matrix4(); this.last = new T.Matrix4(); this.ray = new T.Raycaster(); this.sph = new T.Sphere(); this.q = 1; this.gov = { n: 0, s: 0, hold: 0 }; this.ratio = 1;
   }
   // โหลดแสงที่อบไว้ สร้างฉาก  (step ใช้แจ้งความคืบหน้า)
   async init(step = async () => { }) {
@@ -66,10 +73,10 @@ export class World {
   setTime(k) { this.mode = k; setMode(k); this.ver++; }
   resize() {
     const w = innerWidth, h = innerHeight; this.ratio = Math.min(window.devicePixelRatio || 1, 2.5, Math.sqrt(2.3e6 / (w * h))) * this.q; this.r.setPixelRatio(this.ratio); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.fov(); const s = this.r.getDrawingBufferSize(new T.Vector2()); this.W = s.x; this.H = s.y;
-    for (const t of [this.rs, this.rr, this.rl, ...(this.fb || [])]) { t?.dispose(); t?.depthTexture?.dispose(); }
+    for (const t of [this.rs, this.rr, this.rl, this.lo, ...(this.fb || [])]) { t?.dispose(); t?.depthTexture?.dispose(); }
     const o = { minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false }, D = (w, h) => new T.DepthTexture(w, h, T.UnsignedIntType), sw = this.sw = Math.ceil(s.x / STRIPS / 16) * 16;
     this.rs = new T.WebGLRenderTarget(sw, s.y, { ...o, samples: 4, depthTexture: D(sw, s.y) }); this.fb = [0, 1].map(() => new T.WebGLRenderTarget(s.x, s.y, { ...o, depthTexture: D(s.x, s.y) })); this.m.copy.uniforms.uCol.value = this.rs.texture; this.m.copy.uniforms.uDep.value = this.rs.depthTexture;
-    this.rr = new T.WebGLRenderTarget(Math.max(64, Math.round(s.x / 3)), Math.max(64, Math.round(s.y / 3)), { ...o, minFilter: T.LinearMipmapLinearFilter, generateMipmaps: true }); this.rl = null; this.hook(); this.front = this.job = null; this.fk = ''; this.ver++;
+    this.rr = new T.WebGLRenderTarget(Math.max(64, Math.round(s.x / 3)), Math.max(64, Math.round(s.y / 3)), { ...o, minFilter: T.LinearMipmapLinearFilter, generateMipmaps: true }); this.rl = this.lo = null; this.hook(); this.front = this.job = null; this.fk = ''; this.ver++;
   }
   hook() { U.uCol.value = this.fb[0].texture; U.uDep.value = this.fb[0].depthTexture; }
   // วาดเต็มกรอบ x y w h ของภาพปลายทาง โดยไม่แตะส่วนอื่น
@@ -212,9 +219,9 @@ export class World {
   }
   ppm(h) { return h / (2 * Math.tan(this.cam.fov * PI / 360)); } // พิกเซลต่อเมตรที่ระยะ 1 เมตร
   // เลือกระดับโมเดลจากความเพี้ยนที่ยอมได้ (พิกเซล): thr ของจริง, rt เงาสะท้อน, out ของนอกอาคาร   o.lv = ระดับที่กำลังขึ้นจอ ใช้วางแสงเรืองให้แนบผิวเดียวกัน
-  lod({ P, ppm, thr, rt, out = 1 }, show) {
-    for (const o of this.mm.values()) { const s = MACH[o.l.type].size, px = ppm / Math.max(.6, Math.hypot(Math.max(0, Math.abs(o.p.x - P.x) - s[0] / 2), Math.max(0, P.y - s[1]), Math.max(0, Math.abs(o.p.z - P.z) - s[2] / 2 - .4))), l = this.level(px, thr, ERRM); if (show) o.lv = l; o.op.geometry = o.G.lod[l]; o.rf.geometry = o.G.lod[this.level(px, rt, ERRM)]; }
-    for (const b of this.big) b.x.geometry = b.L[this.level(ppm / Math.max(.6, near(b.cells, P.x, b.rf ? -P.y : P.y, P.z)), b.rf ? rt : b.out ? thr * out : thr)];
+  lod({ P, ppm, thr, rt, out = 1, hall = 1, mir }, show) {
+    for (const o of this.mm.values()) { const s = MACH[o.l.type].size, px = ppm / Math.max(.6, Math.hypot(Math.max(0, Math.abs(o.p.x - P.x) - s[0] / 2), Math.max(0, P.y - s[1]), Math.max(0, Math.abs(o.p.z - P.z) - s[2] / 2 - .4))), l = this.level(px, thr, ERRM); if (show) o.lv = l; o.op.geometry = o.G.lod[l]; o.rf.geometry = mir ? o.G.mir ||= rough(o.G.lod.at(-1), .3) : o.G.lod[this.level(px, rt, ERRM)]; }
+    for (const b of this.big) b.x.geometry = mir && b.rf ? b.M ||= rough(b.L.at(-1), .5) : b.L[this.level(ppm / Math.max(.6, near(b.cells, P.x, b.rf ? -P.y : P.y, P.z)), b.rf ? rt : b.out ? thr * out : thr * hall)];
   }
   // เลือกชุดวัสดุของทั้งฉาก: แสงเต็มหรือแสงแบบเบา
   dress(S, lite) {
@@ -231,24 +238,28 @@ export class World {
     }
     if (J.step < TASKS) return false; this.fb.reverse(); this.hook(); this.front = J; this.job = null; return true;
   }
-  // ตัดสินใจว่าเฟรมนี้ใช้ภาพนิ่งที่เก็บไว้ได้ไหม  คืน true = ต้องวาดสดทั้งฉาก
+  // ตัดสินใจว่าเฟรมนี้ใช้ภาพนิ่งที่เก็บไว้ได้ไหม  คืน true = ต้องวาดสดทั้งฉาก, null = ค้างภาพบนจอไว้ก่อน
   scenery() {
     const F = this.front, same = !!F && F.walk === !!this.walk && eqM(F.vp, this.pm), J = this.job; if (same && F.ver === this.ver) { this.job = null; return false; }
     if (J && (J.ver !== this.ver || !eqM(J.vp, this.pm))) this.job = null; if (!this.auto) { this.begin(); while (!this.task()); return false; }
-    if (same || this.rest >= HOLD) { if (!this.job) this.begin(); for (let k = this.n > 3 ? 1 : this.n > 2 ? 2 : this.n > 1 ? 3 : TASKS; k--;) if (this.task()) return false; }
-    return !same;
+    if (same || this.rest >= HOLD) { if (!this.job) this.begin(); for (let k = this.n < 2 ? TASKS : this.n < 4 ? 4 : same ? 1 : 3; k--;) if (this.task()) { this.wait = 0; return false; } }
+    // กล้องหยุดแล้ว: ภาพสดที่อยู่บนจอตรงมุมพอดี จึงค้างไว้ไม่กี่เฟรมแล้วเอาแรงทั้งหมดไปวาดภาพคมให้เสร็จเร็ว
+    if (!same && this.job && this.wait < 6) { this.wait++; return null; } if (this.moving) this.wait = 0; return !same;
   }
   // ---- กล้องขยับ: วาดทั้งฉากสดลงมุมล่างซ้ายของจอภาพ ขนาด w x h แล้วให้เบราว์เซอร์ขยายเต็มจอ จึงเปลี่ยนความละเอียดได้ทันทีโดยไม่ต้องจองหน่วยความจำใหม่
   // วาดเผื่อขอบข้างละ 1 พิกเซล ตอนขยายจะได้ไม่เห็นเส้นขอบ
-  size() { const s = LIVE[this.n]; return [Math.round(this.W * s), Math.round(this.H * s)]; }
+  size() { const s = this.sc || LIVE[this.n]; return [Math.round(this.W * s), Math.round(this.H * s)]; }
   live() {
-    const r = this.r, C = this.cam, K = this.KL ||= new T.PerspectiveCamera(), [w, h] = this.size(), full = this.n === 0, e = w < this.W ? 1 : 0, rw = full ? this.rr.width : Math.max(64, Math.round(w / 2)), rh = full ? this.rr.height : Math.max(64, Math.round(h / 2));
+    const r = this.r, C = this.cam, K = this.KL ||= new T.PerspectiveCamera(), [w, h] = this.size(), full = this.n === 0, e = w < this.W ? 1 : 0, rw = full ? this.rr.width : Math.max(64, Math.round(w / 3)), rh = full ? this.rr.height : Math.max(64, Math.round(h / 3)), W = w + 2 * e, H = h + 2 * e;
     K.near = C.near; K.far = C.far; K.fov = C.fov; K.position.copy(C.position); K.quaternion.copy(C.quaternion); K.updateMatrixWorld(); K.projectionMatrix.copy(C.projectionMatrix); r.setClearColor(0, 0);
     if (this.rl?.width !== rw || this.rl.height !== rh) { this.rl?.dispose(); this.rl = new T.WebGLRenderTarget(rw, rh, { minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, generateMipmaps: true }); }
+    if (e && (this.lo?.image.width !== W || this.lo.image.height !== H)) { this.lo?.dispose(); this.lo = new T.FramebufferTexture(W, H); this.lo.minFilter = this.lo.magFilter = T.LinearFilter; const u = this.m.crisp.uniforms; u.uCol.value = this.lo; u.uPx.value.set(.5 / W, .5 / H, clamp((1 - w / this.W) * 2.2, .3, .9)); }
     const P = C.position; this.dress(this.rf, !full); U.uCam.value.set(P.x, -P.y, P.z); r.setRenderTarget(this.rl); r.clear(); r.render(this.rf, K);
-    U.uCam.value.copy(P); U.uRef.value = this.rl.texture; U.uRes.value.set(w, h); U.uOff.value.set(-e, -e); U.uLod.value = Math.log2(3 * rw / this.W);
-    if (e) K.projectionMatrix.premultiply(new T.Matrix4().makeScale(w / (w + 2), h / (h + 2), 1)); r.setRenderTarget(null); r.setClearColor(0, 1); r.setViewport(0, 0, (w + 2 * e) / this.ratio, (h + 2 * e) / this.ratio); r.clear();
-    this.dress(this.st, !full); r.render(this.st, K); this.dress(this.dy, !full); this.comp.visible = false; r.render(this.dy, K); this.comp.visible = true; this.zoomTo(w, h);
+    U.uCam.value.copy(P); U.uRef.value = this.rl.texture; U.uRes.value.set(w, h); U.uOff.value.set(-e, -e); U.uLod.value = Math.log2(3 * rw / this.W); U.uBias.value = Math.log2(w / this.W) * .7 - .3;
+    if (e) K.projectionMatrix.premultiply(new T.Matrix4().makeScale(w / W, h / H, 1)); const pane = () => { r.setRenderTarget(null); r.setViewport(0, 0, W / this.ratio, H / this.ratio); r.clear(); }; r.setClearColor(0, 1); pane();
+    this.dress(this.st, !full); this.dress(this.dy, !full); this.comp.visible = false; r.render(this.all, K); this.comp.visible = true;
+    // เพิ่มความคม: คัดลอกภาพจากจอแล้ววาดทับ (ทิ้งความลึกก่อน ชิปจะได้ไม่ต้องเก็บลงหน่วยความจำ)
+    if (e) { const gl = r.getContext(); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH]); r.copyFramebufferToTexture(this.lo); pane(); this.quad.material = this.m.crisp; r.render(this.quad, K); } this.zoomTo(w, h);
   }
   // ภาพนิ่งที่เก็บไว้ + ของที่ขยับ เต็มความละเอียด
   still() { const r = this.r; U.uCam.value.copy(this.cam.position); this.dress(this.dy, false); r.setRenderTarget(null); r.setViewport(0, 0, this.W / this.ratio, this.H / this.ratio); r.setClearColor(0, 0); r.clear(); r.render(this.dy, this.cam); this.zoomTo(this.W, this.H); }
@@ -258,13 +269,14 @@ export class World {
     const r = c.d * Math.cos(c.el); C.position.set(c.x + Math.sin(c.az) * r, c.y + c.d * Math.sin(c.el), c.z + Math.cos(c.az) * r); const y = C.position.y, m = -HALF_D + .5 - Math.max(0, y - 8.4) * 4; if (C.position.z < m && c.z > m) { const k = Math.max(.12, (c.z - m) / (c.z - C.position.z)); C.position.set(lerp(c.x, C.position.x, k), lerp(c.y, y, Math.max(k, .5)), lerp(c.z, C.position.z, k)); } C.lookAt(c.x, c.y, c.z);
   }
   frame(sim, dt) {
-    this.time += dt; const c = this.c, g = this.g, k = 1 - Math.exp(-dt * 7), C = this.cam; U.uTime.value = this.time;
-    if (this.walk) this.moveWalk(dt); else { for (const n of AX) { const e = g[n] - c[n]; c[n] = Math.abs(e) < (n === 'az' || n === 'el' ? 5e-4 : 5e-4 * c.d) ? g[n] : c[n] + e * k; } this.orbit(C, c); }
+    this.time += dt; const c = this.c, g = this.g, k = 1 - Math.exp(-dt * 10), C = this.cam; U.uTime.value = this.time;
+    if (this.walk) this.moveWalk(dt); else { for (const n of AX) { const e = g[n] - c[n], a = Math.abs(e), m = n === 'az' || n === 'el' ? 1 : c.d; c[n] = a < 1e-3 * m ? g[n] : c[n] + Math.sign(e) * Math.min(a, Math.max(a * k, .05 * m * dt)); } // มีความเร็วขั้นต่ำ ไม่ไหลยืดท้าย จะได้คมเร็ว
+       this.orbit(C, c); }
     if (this.offset) { const [ox, oy] = this.offset, X = this.walk ? 0 : ox, Y = this.walk ? 0 : oy; if (this.ox !== X || this.oy !== Y || this.ow !== innerWidth) { this.ox = X; this.oy = Y; this.ow = innerWidth; } C.setViewOffset(innerWidth, innerHeight, X, Y, innerWidth, innerHeight); }
     C.updateMatrixWorld(); this.pm.multiplyMatrices(C.projectionMatrix, C.matrixWorldInverse); this.moving = !eqM(this.pm, this.last); this.last.copy(this.pm); this.fr.setFromProjectionMatrix(this.pm); this.r.info.reset();
     if (this.clear()) { this.shadow(); this.ver++; }
-    this.rest = this.moving ? 0 : this.rest + dt; const live = this.scenery(), ph = live ? this.size()[1] : this.H; // ph = ความสูงภาพที่กำลังวาดจริง
-    if (live) this.lod({ P: C.position, ppm: this.ppm(ph), thr: this.n ? 1.2 : 1, rt: this.n ? 5 : 4, out: 3 }, true); else if (this.shown !== this.front) this.lod(this.front.L, true); this.shown = live ? null : this.front;
+    this.rest = this.moving ? 0 : this.rest + dt; const live = this.scenery(), ph = live ? this.size()[1] : this.H, [lw] = this.size(); // ph = ความสูงภาพที่กำลังวาดจริง
+    if (live) this.lod({ P: C.position, ppm: this.ppm(ph), thr: this.n ? Math.min(1.2, 2.2 * lw / this.W) : 1, rt: 4, out: 3, hall: this.n ? 1.5 : 1, mir: this.n > 0 }, true); else if (live === false && this.shown !== this.front) this.lod(this.front.L, true); if (live !== null) this.shown = live ? null : this.front;
     // เครื่องที่อยู่ในจอเท่านั้นที่ต้องขยับ
     for (const k in this.geos) for (const x of this.geos[k].glow) if (x) x.count = 0;
     if (sim) for (const m of sim.s.machines) {
@@ -279,13 +291,14 @@ export class World {
     }
     for (const s of this.steam) { s.p = (s.p + dt * .085) % 1; const t = this.tower[s.n]; Object.assign(s.h, { x: t[0] + s.p * s.p * 7 + Math.sin(s.p * 7 + s.n * 2) * .5, y: t[1] + s.p * 11, z: t[2] - s.p * 1.5, sx: 2.6 + s.p * 8, sy: 2.6 + s.p * 8, tile: s.n * .23 + s.p * .1, i: Math.sin(Math.min(1, s.p * 5) * PI / 2) * (1 - s.p) * 1.5 }); }
     if (this.sel.on) this.sel.i = .8 + Math.sin(this.time * 4) * .2;
-    const pm = this.ppm(ph), pe = live && this.n ? 1 : .5, pl = this.fr.planes, cp = C.position; this.dyn.flush((R, x, y, z, s, E) => { const r = R * s; for (let i = 0; i < 6; i++) { const p = pl[i], n = p.normal; if (n.x * x + n.y * y + n.z * z + p.constant < -r) return -1; } const px = pm * s / Math.max(.5, Math.hypot(x - cp.x, y - cp.y, z - cp.z) - r); let l = E.length - 1; while (l && E[l] * px > pe) l--; return l; }); live ? this.live() : this.still(); this.govern(this.gap ?? dt, live && this.moving && !this.job);
+    const pm = this.ppm(ph), pe = live && this.n ? 1 : .5, pl = this.fr.planes, cp = C.position; this.dyn.flush((R, x, y, z, s, E) => { const r = R * s; for (let i = 0; i < 6; i++) { const p = pl[i], n = p.normal; if (n.x * x + n.y * y + n.z * z + p.constant < -r) return -1; } const px = pm * s / Math.max(.5, Math.hypot(x - cp.x, y - cp.y, z - cp.z) - r); let l = E.length - 1; while (l && E[l] * px > pe) l--; return l; }); if (live) this.live(); else if (live === false) this.still(); this.govern(this.gap ?? dt, live && this.moving && !this.job);
   }
   // คุมความลื่นตอนขยับกล้อง: วัดเวลาต่อเฟรมจริง แล้วเลือกความละเอียดที่เครื่องไหว (จำลองด้วย tools/gov.mjs)
   // ภาพยังคมเกิน 70% ให้ความลื่นมาก่อน (51 ภาพ/วิขึ้นไป) ต่ำกว่านั้นยอมช้าได้ถึง 37 ภาพ/วิก่อนจะลดอีก  E(n) = เวลาที่คาดของระดับ n: ค่าคงที่ 10 ms + ส่วนที่แปรตามจำนวนพิกเซล แสงเต็มหนักกว่าแบบเบาราวสองเท่า
+  // เป้าเวลาต่อเฟรม: เกิน 70% ต้องเต็ม 60 ภาพ/วิ, 60-70% ราว 37, ต่ำกว่านั้นเลือกความคมก่อนตราบใดที่ยังเกิน 32 ภาพ/วิ
   govern(dt, move) {
     const G = this.gov; if (!this.auto || dt > 2) return; if (G.hold > 0) G.hold -= dt; if (!move) { G.n = G.s = 0; return; } if (G.skip > 0) { G.skip--; return; } G.n++; G.s += dt; if (G.n < 12 && G.s < .5) return;
-    const a = G.s / G.n * 1e3, n0 = this.n, last = LIVE.length - 1, lim = n => LIVE[n] > .7 ? 19.5 : 27, E = n => 10 + Math.max(2, a - 10) * (LIVE[n] / LIVE[n0]) ** 2 * (n && !n0 ? .5 : !n && n0 ? 2 : 1); G.n = G.s = 0; if (G.lock > 0) { G.lock -= a * .012; return; }
+    const a = G.s / G.n * 1e3, n0 = this.n, last = LIVE.length - 1, lim = n => LIVE[n] > .7 ? 19.5 : LIVE[n] > .55 ? 27 : 31, E = n => 10 + Math.max(2, a - 10) * (LIVE[n] / LIVE[n0]) ** 2 * (n && !n0 ? .5 : !n && n0 ? 2 : 1); G.n = G.s = 0; if (G.lock > 0) { G.lock -= a * .012; return; }
     if (a > lim(n0)) {
       if (G.was && a > G.was * .93) { this.n = G.from; G.lock = G.wait = Math.min(600, (G.wait || 7) * 3); G.was = 0; } // ลดแล้วไม่เร็วขึ้น แปลว่าติดที่อื่น (CPU หรือจอจำกัดเฟรม) จึงคืนความคม แล้วเว้นนานขึ้นเรื่อยๆ ก่อนลองใหม่
       else if (n0 < last) { let n = n0 + 1; while (n < last && E(n) > lim(n) * .93) n++; G.was = a; G.from = n0; G.top = n; G.hold = G.back = Math.min(240, (G.back || 8) * 2); this.n = n; }

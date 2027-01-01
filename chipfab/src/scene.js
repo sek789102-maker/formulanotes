@@ -121,7 +121,7 @@ export function floorGeo() {
   const mx = [MX0, MX1], mz = [MZ0, MZ1, -5.9, 5.2, -5.78, 5.32]; for (const x of [MX1 - 4.6, MX1 - .8]) mx.push(x, x + .14); for (const k of ORDER) if (MACH[k].zone === 'mat') for (const o of [3.6, 7.2]) mz.push(BAY[k].z + o, BAY[k].z + o + .14); mx.push(-150, -160, -140, -130, -120);
   grid(b, mx, mz, 'conc', (x, z) => x > MX1 - 4.6 && x < MX1 - 4.46 || x > MX1 - .8 && x < MX1 - .66 || z > -5.9 && z < -5.78 || z > 5.2 && z < 5.32 || ORDER.some(k => MACH[k].zone === 'mat' && [3.6, 7.2].some(o => z > BAY[k].z + o && z < BAY[k].z + o + .14)) ? 0xdba62a : 0x9b9d9a); return b;
 }
-export function ceilGeo() { const b = new Builder(); b.add(new T.PlaneGeometry(CX1 - CX0, CZ * 2), 'plain', 0xffffff, (CX0 + CX1) / 2, H, 0, PI / 2); b.add(new T.PlaneGeometry(MX1 - MX0, MZ1 - MZ0), 'plain', 0x8a9499, MCX, HM, (MZ0 + MZ1) / 2, PI / 2); return b; }
+export function ceilGeo(roof) { const b = new Builder(); roof ? 0 : b.add(new T.PlaneGeometry(CX1 - CX0, CZ * 2), 'plain', 0xffffff, (CX0 + CX1) / 2, H, 0, PI / 2); if (roof) b.add(new T.PlaneGeometry(MX1 - MX0, MZ1 - MZ0), 'plain', 0x8a9499, MCX, HM, (MZ0 + MZ1) / 2, PI / 2); return b; }
 
 // ---------- ภายนอก: ลานรับส่งของหน้าโรงวัตถุดิบ ----------
 const ZF = CZ + .2, RZ = 112; export const ZS = RZ - 2; // ผนังหน้าอาคาร, ขอบถนน

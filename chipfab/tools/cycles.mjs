@@ -1,0 +1,6 @@
+// รอบสัญญาณต่อพิกเซลของทุกวัสดุบน Mali-G52 แบบเร็ว ไม่ต้องเปิดเกม: node tools/cycles.mjs <bifrost_compiler> [ชื่อวัสดุ,...]
+import { spawnSync } from 'child_process'; import fs from 'fs'; import os from 'os'; import { mats } from '../src/shade.js';
+const [, , BC, only] = process.argv, dir = fs.mkdtempSync(os.tmpdir() + '/cyc-'), M = mats(), L = []; for (const k in M) { if (M[k]?.fragmentShader) { L.push([k, M[k]]); if (M[k].lite) L.push([k + ' เบา', M[k].lite]); } }
+const st = s => '#version 300 es\n' + s.replace(/\bexp\(/g, 'exp_(').replace(/(precision highp float;)/, '$1float exp_(float x){return exp2(x*1.442695);}');
+for (const [k, m] of L) { if (only && !only.split(',').includes(k.split(' ')[0])) continue; fs.writeFileSync(dir + '/a.vert', st(m.vertexShader)); fs.writeFileSync(dir + '/a.frag', st(m.fragmentShader)); const r = spawnSync(BC, ['--gpu=G52', 'compile', dir + '/a.vert', dir + '/a.frag'], { cwd: dir, env: { ...process.env, BIFROST_MESA_DEBUG: 'shaderdb' }, encoding: 'utf8' }), T = r.stdout + r.stderr, g = t => T.split('\n').find(l => /cycles/.test(l) && l.includes(t))?.match(/([\d.]+) cycles/)?.[1], f = g('FRAGMENT'); console.log(k.padEnd(16), f ? 'พิกเซล ' + (+f).toFixed(2).padStart(6) + '   จุดยอด ' + (+g('VERTEX')).toFixed(2) : 'คอมไพล์ไม่ผ่าน ' + T.slice(0, 600)); }
+fs.rmSync(dir, { recursive: true });

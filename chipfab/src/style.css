@@ -2,7 +2,7 @@
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:#20282c;color:var(--ink);font:400 15px/1.5 "IBM Plex Sans Thai","Noto Sans Thai",sans-serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
 [hidden]{display:none!important}
-canvas#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block;transform-origin:0 100%;will-change:transform}
 button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
 button:focus-visible{outline:3px solid var(--euv);outline-offset:2px}
 svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}

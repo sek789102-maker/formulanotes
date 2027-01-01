@@ -6,13 +6,15 @@ const f = v => Number(v).toFixed(3), Y0 = BAY.track.x0, Y1 = BAY.hina.x1, ZW = 2
 export { FLOOR, GND };
 export const U = {
   uCam: { value: new T.Vector3() }, uZon: { value: null }, uPan: { value: null }, uTime: { value: 0 }, uDet: { value: null }, uFlT: { value: null }, uSunD: { value: new T.Vector3(-.55, .52, .6).normalize() }, uSunC: { value: new T.Color() }, uSkyT: { value: new T.Color() }, uSkyH: { value: new T.Color() }, uAmb: { value: new T.Color() }, uFog: { value: new T.Color() },
-  uNight: { value: 0 }, uInX: { value: 1 }, uExp: { value: 1 }, uGnd: { value: null }, uFlo: { value: null }, uRef: { value: null }, uRes: { value: new T.Vector2() }, uDec: { value: null }, uWaf: { value: null }, uSpill: { value: null }, uCol: { value: null }, uDep: { value: null }, uOff: { value: new T.Vector2() }, uFoc: { value: new T.Vector4(0, 0, 0, 0) },
+  uNight: { value: 0 }, uLod: { value: 0 }, uInX: { value: 1 }, uExp: { value: 1 }, uGnd: { value: null }, uFlo: { value: null }, uRef: { value: null }, uRes: { value: new T.Vector2() }, uDec: { value: null }, uWaf: { value: null }, uSpill: { value: null }, uCol: { value: null }, uDep: { value: null }, uOff: { value: new T.Vector2() }, uFoc: { value: new T.Vector4(0, 0, 0, 0) },
 };
 // ทุกฟังก์ชันในนี้ถูกเรียกต่อพิกเซล ตัววัดรอบสัญญาณบน GPU มือถือ: tools/mali.mjs
 const COMMON = `precision highp float; precision highp int; precision highp sampler2DArray;
 uniform vec3 uCam,uSunD,uSunC,uSkyT,uSkyH,uAmb,uFog; uniform float uNight,uInX,uTime,uExp; uniform sampler2DArray uDet; uniform sampler2D uZon,uPan;
 // ACES + แกมมา 2.2 รวมเป็นสมการเดียว ต่างจากสูตรเต็มไม่เกิน .2/255
 mediump vec3 tm(mediump vec3 x){x=sqrt(max(x*uExp,0.));return min(x*(.6825+x*(1.15524+x*17.29911))/(1.+x*(1.88396+x*(1.14501+x*17.09926))),1.);}
+// โทนสีแบบเบา: ต่างจาก tm ไม่เกิน 3/255 แต่ไม่ต้องถอดราก
+mediump vec3 tl(mediump vec3 x){x*=uExp;return 1.-.9885/(1.+x*(6.182+x*3.341));}
 float ign(){return fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))/255.;}
 #ifdef MIR
 vec4 enc(vec3 c){return vec4(sqrt(clamp(c*.25,0.,1.)),1.);}
@@ -97,7 +99,138 @@ void main(){vec3 V=normalize(uCam-vW);float L=vM.w;bool cl=L>2.5;vec4 d=texture(
  vec3 Z=zone(vW.x);float vn=dot(N,V),x=1.-clamp(vn,0.,1.),F=(cl?.13:.04)+(cl?.62:.3)*x*x*x;vec3 R=N*(2.*vn)-V;
  vec2 su=(gl_FragCoord.xy+uOff)/uRes+N.xz*.02;vec4 rf=textureLod(uRef,su,1.2+ro*5.)*.6+textureLod(uRef,su,3.+ro*4.)*.4;vec3 rc=rf.rgb/max(rf.a,.02);rc=rc*rc*4.;vec3 ev=mix(envIn(vW,R,ro,Z)*(uInX*ao),rc,clamp(rf.a,0.,1.));
  o=enc(al*Z*(uInX*ao*1.12*(1.-F))+ev*F);}`;
-const m = (vs, fs, o = {}) => { const { defs, order, add, ...r } = o; const M = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: (defs || '') + vs, fragmentShader: (defs || '') + fs, uniforms: { ...U, uMO: { value: new T.Vector4(-1, 0, 0, 0) }, uUS: { value: 1 } }, ...r }); M.userData = { order: order || 0, add }; return M; };
+// ---------- ชุดแสงแบบเบา ----------
+// ใช้ตอนกล้องขยับ ซึ่งวาดทั้งจอใหม่ทุกเฟรม สีและความสว่างต้องใกล้ชุดเต็ม (ตรวจด้วย tools/live.mjs) ตัดเฉพาะรายละเอียดที่มองไม่ทัน: ลายนูน การกรองไฮไลต์ และสูตรยกกำลัง
+// แสงที่ขึ้นกับทิศของผิวและเงาอบคิดที่จุดยอด ต่อพิกเซลเหลือแค่ลายผิวกับเงาสะท้อน  vD สีกระจายแสง vS สีโลหะ vP [สะท้อนตรง 4.5%, สะท้อนตอนมองเฉียง, ความชันขอบฟ้า (เฉพาะนอกอาคาร)] vQ [ชั้นลาย, ตัวคูณลาย, ตัวบวกลาย, ความคมขอบฟ้า]
+const VERTL = `precision highp float; precision highp int;
+in vec3 position,normal;in vec4 color,aM,aB;in vec2 uv;
+#ifdef INST
+in mat4 instanceMatrix;in vec3 instanceColor;
+#endif
+uniform mat4 modelMatrix,viewMatrix,projectionMatrix;uniform vec4 uMO;uniform float uUS,uInX;uniform sampler2D uZon;
+out vec3 vW;out vec2 vU;centroid out mediump vec3 vN,vD,vS;centroid out mediump vec3 vP;flat out mediump vec4 vQ;
+#ifdef OUTS
+uniform vec3 uSunD;centroid out mediump vec4 vG;
+#endif
+#ifdef MACH
+uniform vec3 uGlow;centroid out mediump vec3 vL;
+#endif
+float sst(float x){x=clamp(x,0.,1.);return x*x*(3.-2.*x);}
+void main(){vec3 al=color.rgb*color.rgb,n=normal;vec4 p=vec4(position,1.),M=vec4(aM.xyz/255.,aM.w);float ao=aB.x*aB.x;
+#ifdef INST
+mat4 I=instanceMatrix;I[0][3]=0.;p=I*p;mat3 R=mat3(I);n=R*(n/vec3(dot(R[0],R[0]),dot(R[1],R[1]),dot(R[2],R[2])));al=mix(al,al*instanceColor,aB.z);if(uMO.x>=0.)M=uMO;
+#endif
+p=modelMatrix*p;vW=p.xyz;n=normalize(n);vN=n;vU=uv*uUS;gl_Position=projectionMatrix*viewMatrix*p;
+float ro=M.y,hy=clamp(n.y*.5+.5,0.,1.);
+#ifdef INST
+ao*=(.60+.40*sst(p.y*.66667))*mix(.34,1.,hy);
+#endif
+float so=mix(.06,1.,sst((ao/mix(.3,1.,clamp(n.y*.6+.5,0.,1.))-.3)*1.7857))*uInX;
+#ifdef OUTS
+bool g=p.y<.14;vD=al*(1.-M.x);vS=al*M.x;vP=vec3(.045*(1.-M.x),max(0.,1.-ro-.045-M.x*.55),1./(.17+ro*.8));vG=vec4(g?0.:ao,g?0.:aB.y,max(dot(n,uSunD),0.),.62+.38*n.y);vQ=vec4(M.w,g?1.:0.,M.z*3.,.12+ro*.4);
+#ifdef MIR
+vW.y=-vW.y;
+#endif
+return;
+#endif
+vD=al*mix(vec3(1.05,.98,.9),vec3(1.),hy)*((1.-M.x)*ao*(1.02+.2*dot(n,vec3(-.42,.45,.79)))*uInX);vS=al*(M.x*so);
+vP=vec3(.045*(1.-M.x)*so,max(0.,1.-ro-.045-M.x*.55)*so,0.);
+if(M.z>.5){vD=al*1.346/textureLod(uZon,vec2(p.x*${(1 / ZW).toFixed(6)}+.5,.5),0.).rgb;vS=vec3(0.);vP.xy=vec2(0.);}
+bool pl=abs(M.w-7.)<.5;vQ=vec4(M.w,pl?0.:1.25,pl?1.:0.,1./(.16+ro*.5));
+#ifdef MACH
+vL=pow(max(al*uGlow*(aB.y*aB.y*(.85-M.x*.4)),vec3(0.)),vec3(.6));
+#endif
+#ifdef MIR
+vW.y=-vW.y;
+#endif
+}`;
+const LCOM = COMMON + `
+in highp vec3 vW;centroid in mediump vec3 vN,vC;in highp vec2 vU;centroid in mediump vec2 vB;flat in mediump vec4 vM;out mediump vec4 o;
+`;
+// เงาสะท้อนห้องแบบเบา: แผงไฟเพดานและผนัง  ความถี่ที่เงาวิ่งต่อพิกเซล (fq) กันขอบมนเป็นเม็ดยิบ  kt = ความคมขอบฟ้า
+const ENVL = `mediump vec3 envL(highp vec3 P,mediump vec3 R,mediump vec3 zp,mediump float kt){float t=(6.3-P.y)/max(R.y,.02);vec2 q=P.xz+R.xz*t,fq=fwidth(q);mediump float u=t,b=1./kt-.16;
+ return mix(zp*(.36+.2*R.y),zone(q.x)*((.2+3.1*textureLod(uPan,q*vec2(.333333,.4),log2(1.28+u*(b*b*196.+.3)+max(fq.x,fq.y)*34.1)).r)*max(1.-u*.0125,.25)),sst(R.y*kt));}
+`;
+const SOLIDL = COMMON + ENVL + `in highp vec3 vW;in highp vec2 vU;centroid in mediump vec3 vN,vD,vS;centroid in mediump vec3 vP;flat in mediump vec4 vQ;out mediump vec4 o;uniform vec4 uFoc;
+#ifdef MACH
+centroid in mediump vec3 vL;
+#endif
+void main(){vec3 D=uCam-vW;
+#ifdef RAIL
+{vec3 a=uFoc.xyz-uCam;float l=length(a);if(-dot(D,a)<l*(l+uFoc.w))discard;}
+#endif
+ mediump vec3 V=normalize(D),Z=zone(vW.x);mediump float vn=dot(vN,V),a=1.;
+#ifndef MIR
+ a=texture(uDet,vec3(vU,vQ.x)).a*vQ.y+vQ.z;
+#endif
+ mediump vec3 c=vD*a*Z+envL(vW,vN*(2.*vn)-V,Z,vQ.w)*(vS*a+(vP.x+vP.y*pw5(1.-clamp(vn,0.,1.))));
+#ifdef MIR
+ o=vec4(sqrt(clamp(c*.25,0.,1.)),1.);
+#else
+ o=vec4(tl(c),1.);
+#ifdef MACH
+ o.rgb+=vL;
+#endif
+#endif
+}`;
+const SOLIDX = LCOM + ENVL + `uniform sampler2D uGnd,uWaf;uniform vec4 uFoc;
+void main(){vec3 D=uCam-vW;float l2=dot(D,D),il=inversesqrt(l2);mediump vec3 V=D*il,N=normalize(vN),al=vC,c;mediump float me=vM.x,ro=vM.y,ao=vB.x*vB.x;
+#ifdef RAIL
+{vec3 a=uFoc.xyz-uCam;float l=length(a);if(-dot(D,a)<l*(l+uFoc.w))discard;}
+#endif
+#ifdef WAFER
+ mediump vec2 q=vU*2.-1.;mediump float top=step(.9,abs(vB.y));mediump vec4 w=texture(uWaf,vU);mediump vec3 H=V*2.+N;mediump float h=dot(H.xz,vec2(.8,.6))*1.9+dot(q,vec2(.35,-.5))+length(q)*.35;mediump vec3 rb=.5+.5*cos(6.2832*(h+vec3(0.,.33,.67)));al=mix(vec3(.62,.66,.70),mix(w.rgb,w.rgb*(.35+rb*1.5),.78),step(length(q),.985))*vC;me=1.;ro=.16;ao=1.;
+#elif !defined(MIR)
+ mediump vec4 d=texture(uDet,vec3(vU,vM.w));if(abs(vM.w-7.)<.5)d.ba=vec2(.5,.8);al*=d.a*1.25;ro=clamp(ro*d.b*2.,.03,1.);
+#endif
+ mediump float vn=dot(N,V);mediump vec3 R=N*(2.*vn)-V,F0=mix(vec3(.045),al,me),F=F0+max(vec3(1.-ro)-F0,0.)*pw5(1.-clamp(vn,0.,1.));
+#ifdef OUTS
+ mediump vec3 g=vec3(ao,vB.y,0.);if(vW.y<.14){vec2 t=(vW.xz-vec2(${f(GND.x0)},${f(GND.z0)}))/vec2(${f(GND.x1 - GND.x0)},${f(GND.z1 - GND.z0)});g=texture(uGnd,t).rgb;g.xz*=g.xz;}
+ mediump float nl=max(dot(N,uSunD),0.);vec2 e2=max(abs(vW.xz-vec2(${f((MAT_X0 + FAB_X1) / 2)},0.))-vec2(${f((FAB_X1 - MAT_X0) / 2)},15.),0.);
+ mediump vec3 E=uSunC*(nl*g.y)+uAmb*((.62+.38*N.y)*g.x);E+=uNight*(vec3(.55,.44,.275)*((.4+.6*g.x)/(1.+dot(e2,e2)*.12))+vec3(.9,.666,.378)*g.z);
+ c=al*(1.-me)*E+mix(uAmb*.42,mix(uSkyH,uSkyT,sqrt(max(R.y,0.))),sst((R.y+.12+ro*.4)/(.17+ro*.8)))*mix(.25,1.,g.x)*F+al*(vM.z*3.);
+ #ifndef MIR
+ if(vM.w>7.5)c+=vec3(1.,.70,.36)*(sst((d.g-.45)*10.)*uNight*(.35+d.g*.65)*1.25);
+ #endif
+ float x=max(l2*il-90.,0.)*.0046;c=mix(mix(uFog,uSkyH,.35),c,1./(1.+x*(.65+x*1.05)));
+#else
+ mediump vec3 Z=zone(vW.x);mediump float hy=clamp(N.y*.5+.5,0.,1.);
+ #ifdef INST
+ ao*=(.60+.40*sst(vW.y*.66667))*mix(.34,1.,hy);
+ #endif
+ mediump float so=mix(.06,1.,sst((ao/mix(.3,1.,clamp(N.y*.6+.5,0.,1.))-.3)*1.7857));
+ c=mix((al*(1.-me)*Z*mix(vec3(1.05,.98,.9),vec3(1.),hy)*(ao*(1.02+.2*dot(N,vec3(-.42,.45,.79))))+envL(vW,R,Z,1./(.16+ro*.5))*F*so)*uInX,vC*1.75,vM.z);
+#endif
+#ifdef MIR
+ o=vec4(sqrt(clamp(c*.25,0.,1.)),1.);
+#else
+ o=vec4(tl(c),1.);
+#endif
+}`;
+const OUTL = COMMON + `in highp vec3 vW;in highp vec2 vU;centroid in mediump vec3 vN,vD,vS;centroid in mediump vec3 vP;centroid in mediump vec4 vG;flat in mediump vec4 vQ;out mediump vec4 o;uniform sampler2D uGnd;
+void main(){vec3 D=uCam-vW;float l2=dot(D,D),il=inversesqrt(l2);mediump vec3 V=D*il;mediump float vn=dot(vN,V),y=2.*vn*vN.y-V.y;
+ mediump vec4 d=texture(uDet,vec3(vU,vQ.x));mediump vec3 g=texture(uGnd,(vW.xz-vec2(${f(GND.x0)},${f(GND.z0)}))/vec2(${f(GND.x1 - GND.x0)},${f(GND.z1 - GND.z0)})).rgb*vQ.y;g.xz*=g.xz;g.xy+=vG.xy;mediump float a=d.a*1.25,n=sst((d.g-.45)*10.)*step(7.5,vQ.x);
+ vec2 e2=max(abs(vW.xz-vec2(${f((MAT_X0 + FAB_X1) / 2)},0.))-vec2(${f((FAB_X1 - MAT_X0) / 2)},15.),0.);
+ mediump vec3 E=uSunC*(vG.z*g.y)+uAmb*(vG.w*g.x)+vec3(.55,.44,.275)*(uNight*(.4+.6*g.x)/(1.+dot(e2,e2)*.12))+vec3(.9,.666,.378)*(uNight*g.z)+vQ.z;
+ mediump vec3 c=vD*a*E+mix(uAmb*.42,mix(uSkyH,uSkyT,sqrt(max(y,0.))),sst((y+vQ.w)*vP.z))*(vS*a+(vP.x+vP.y*pw5(1.-clamp(vn,0.,1.))))*(.25+.75*g.x)+vec3(1.,.70,.36)*(n*uNight*(.44+d.g*.81));
+ mediump float x=max(l2*il-90.,0.)*.0046;o=vec4(tl(mix(mix(uFog,uSkyH,.35),c,1./(1.+x*(.65+x*1.05)))),1.);}`;
+const FLOORL = COMMON + ENVL + `in highp vec3 vW;centroid in mediump vec3 vC;flat in mediump vec4 vM;out mediump vec4 o;uniform sampler2D uFlo,uRef;uniform mediump sampler2DArray uFlT;uniform vec2 uRes,uOff;uniform float uLod;
+void main(){vec3 D=uCam-vW;float il=inversesqrt(dot(D,D));mediump vec3 V=D*il;bool cl=vM.w>2.5;mediump vec4 d=texture(uFlT,vec3(vW.xz*(cl?.833:.22),vM.w-2.));mediump vec2 n=d.rg*2.-1.;
+ mediump float ao=texture(uFlo,(vW.xz-vec2(${f(FLOOR.x0)},${f(FLOOR.z0)}))/vec2(${f(FLOOR.x1 - FLOOR.x0)},${f(FLOOR.z1 - FLOOR.z0)})).r,ro=(cl?.44:1.)*d.b,x=1.-V.y,F=(cl?.13:.04)+(cl?.62:.3)*x*x*x;ao*=ao*uInX;
+ mediump vec3 Z=zone(vW.x);mediump vec4 rf=textureLod(uRef,(gl_FragCoord.xy+uOff)/uRes+n*.02,1.8+uLod+ro*4.6);
+ o=vec4(tl(vC*Z*(d.a*1.25*ao*1.12*(1.-F))+(envL(vW,vec3(n*(2.*V.y)-V.xz,V.y).xzy,Z,cl?4.:2.5)*(ao*(1.-rf.a))+rf.rgb*rf.rgb*4.)*F),1.);}`;
+const GLASSL = COMMON + ENVL + `in highp vec3 vW;centroid in mediump vec3 vN,vC;out mediump vec4 o;void main(){mediump vec3 V=normalize(uCam-vW);mediump float vn=dot(vN,V),F=.035+.9*pw5(1.-min(abs(vn),1.));mediump vec3 R=vN*(2.*vn)-V,Z=zone(vW.x),e;
+ if(abs(vW.z)<15.05){float t=(6.3-vW.y)/max(R.y,.02);vec2 q=vW.xz+R.xz*t;mediump float u=t;e=mix(Z*(.36+.2*R.y),zone(q.x)*((.2+3.1*textureLod(uPan,q*vec2(.333333,.4),3.).r)*max(1.-u*.0125,.25)),sst(R.y*4.1667))*(uInX*(1.-.7*sst(abs(vN.y)*2.-.6)));}else e=mix(uSkyH,uSkyT,max(R.y,0.));
+ mediump float a=.0385+F*.385;o=vec4(tl(e*F*.9+vC*Z*(uInX*.05))*(.24+F),a)*(2.-a);}`;
+const LEAFL = COMMON + `in vec3 vW;centroid in mediump vec3 vN,vC;in vec2 vU;centroid in mediump vec2 vB;out mediump vec4 o;uniform sampler2D uWaf;void main(){mediump vec4 d=texture(uWaf,vU);mediump float a=(d.a-.42)/max(fwidth(d.a),.001)+.5;if(a<.1)discard;vec3 D=uCam-vW;float l2=dot(D,D),il=inversesqrt(l2);mediump float s=max(-dot(D,uSunD)*il,0.);s*=s;
+ mediump vec3 c=vC*(.55+d.g*.9)*(uSunC*((max(dot(vN,uSunD)*.72+.28,0.)+s*s*.5)*vB.y)+uAmb*((.66+.34*vN.y)*vB.x*vB.x*1.15));mediump float x=max(l2*il-90.,0.)*.0046;o=vec4(tl(mix(mix(uFog,uSkyH,.35),c,1./(1.+x*(.65+x*1.05)))),min(a,1.));}`;
+const DECALL = COMMON + `in vec3 vW;centroid in mediump vec3 vN,vC;in vec2 vU;in mediump float vE;out mediump vec4 o;uniform sampler2D uDec;void main(){mediump vec4 d=texture(uDec,vU);if(d.a<.02)discard;d.rgb/=max(d.a,.01);mediump vec3 al=d.rgb*d.rgb*vC;bool in_=abs(vW.z)<15.4;mediump vec3 Z=zone(vW.x),E=in_?Z*(uInX*(.72+.28*vN.y)*.95):uAmb*.8+uSunC*(max(dot(vN,uSunD),0.)*.8);o=vec4(tl(mix(al*E+(in_?Z*(uInX*.03):uAmb*.03),al*2.6,vE)),d.a);}`;
+// วัสดุเบาใช้ค่า uniform ชุดเดียวกับตัวเต็ม
+const light = (M, fs) => {
+  const { defs, fs: F } = M.userData; let vs = M.vertexShader; if (!fs) { if (F === FLOORF) fs = FLOORL; else if (F !== SOLID) return; else if (/WAFER/.test(defs)) fs = SOLIDX; else if (/OUTS/.test(defs)) { fs = OUTL; vs = defs + VERTL; } else { fs = M.userData.lite + SOLIDL; vs = defs + M.userData.lite + VERTL; } }
+  const L = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: defs + fs }); for (const k of ['side', 'transparent', 'depthWrite', 'depthFunc', 'blending', 'blendEquation', 'blendSrc', 'blendDst', 'blendSrcAlpha', 'blendDstAlpha', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'alphaToCoverage']) L[k] = M[k]; L.uniforms = M.uniforms; L.userData = M.userData; L.name = (M.name || '') + '_'; M.lite = L; L.full = M;
+};
+const m = (vs, fs, o = {}) => { const { defs, order, add, lite, ...r } = o; const M = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: (defs || '') + vs, fragmentShader: (defs || '') + fs, uniforms: { ...U, uMO: { value: new T.Vector4(-1, 0, 0, 0) }, uUS: { value: 1 } }, ...r }); M.userData = { order: order || 0, add, fs, defs: defs || '', lite: lite || '' }; return M; };
 const PM = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor }, ADD = { ...PM, blendDst: T.OneFactor };
 const inst = (mo, defs = '#define INST\n', extra) => { const x = m(VERT, SOLID, { defs, ...extra }); if (mo) { x.uniforms.uMO.value.set(...mo); if (mo[3] === 1) x.uniforms.uUS.value = 1 / 1.4; } return x; };
 
@@ -106,34 +239,19 @@ const RIB = `precision highp float;in vec3 position;in mat4 instanceMatrix;in ve
 const FLAT = `precision highp float;in vec3 position;in vec2 uv;in mat4 instanceMatrix;in vec3 instanceColor;uniform mat4 viewMatrix,projectionMatrix;out vec2 v;out vec3 c;out float t;void main(){mat4 I=instanceMatrix;t=I[0][3];I[0][3]=0.;v=uv;c=instanceColor;gl_Position=projectionMatrix*viewMatrix*I*vec4(position,1.);}`;
 const QUAD = `precision highp float;in vec3 position;out vec2 v;void main(){v=position.xy;gl_Position=vec4(position.xy,0.,1.);}`, own = (M, u) => { for (const k in u) M.uniforms[k] = { value: u[k] }; return M; };
 const COPY = `precision highp float;uniform sampler2D uCol;uniform highp sampler2D uDep;uniform vec2 uOff;in vec2 v;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy-uOff),h=textureSize(uDep,0)-1;o=vec4(texelFetch(uCol,p,0).rgb,1.);float d=texelFetch(uDep,p,0).r;if(d<.1)d=max(max(texelFetch(uDep,min(p+ivec2(1,0),h),0).r,texelFetch(uDep,max(p-ivec2(1,0),0),0).r),max(texelFetch(uDep,min(p+ivec2(0,1),h),0).r,texelFetch(uDep,max(p-ivec2(0,1),0),0).r));gl_FragDepth=d;}`;
-const TILE = `precision highp float;uniform highp sampler2D uDep;uniform vec2 uRes;in vec2 v;out vec4 o;void main(){ivec2 b=ivec2(gl_FragCoord.xy)*8,h=ivec2(uRes)-1;float d=1.;for(int j=0;j<4;j++)for(int i=0;i<4;i++)d=min(d,texelFetch(uDep,min(b+ivec2(i*2+(j&1),j*2),h),0).r);o=vec4(1.);gl_FragDepth=d;}`;
-// วาดเฉพาะจุดที่ชั้นก่อนหน้า (บิตใน mask) ยังไม่ได้วาด แล้วจองจุดนั้นด้วยบิตของตัวเอง
-const only = (bit, mask) => ({ stencilWrite: true, stencilFunc: T.EqualStencilFunc, stencilRef: bit, stencilFuncMask: mask, stencilWriteMask: bit, stencilZPass: T.ReplaceStencilOp });
-const warp = (bit, mask) => own(m(`precision highp float;in vec3 position;uniform highp sampler2D uDep,uTile;uniform mat4 uFwd;uniform vec4 uGrid;uniform vec3 uSpan;out vec2 v;void main(){ivec2 p=ivec2(position.xy),h=ivec2(uGrid.xy)-1,L=ivec2(uSpan.x,0),H=ivec2(int(uSpan.y)-1,h.y);p.x=clamp(p.x,L.x,H.x+1);ivec2 a=max(p-1,L),b=min(p,H);vec2 q=min(vec2(p)*8.,uGrid.zw);
- float z=texelFetch(uDep,min(ivec2(q),min(ivec2(H.x*8+7,99999),ivec2(uGrid.zw)-1)),0).r,n=min(min(texelFetch(uTile,a,0).r,texelFetch(uTile,b,0).r),min(texelFetch(uTile,ivec2(a.x,b.y),0).r,texelFetch(uTile,ivec2(b.x,a.y),0).r));if((1.-n)>(1.-z)*1.012)z=n;
- v=q/uGrid.zw*2.-1.;float e=uSpan.z;if(p.x==0)v.x=-e;if(p.y==0)v.y=-e;if(p.x>h.x)v.x=e;if(p.y>h.y)v.y=e;gl_Position=uFwd*vec4(v,z*2.-1.,1.);gl_Position.z=min(gl_Position.z,gl_Position.w*.99999);}`, `precision highp float;uniform sampler2D uCol;uniform highp sampler2D uDep;uniform mat4 uFwd;in vec2 v;out vec4 o;void main(){vec2 u=v*.5+.5;o=vec4(textureLod(uCol,u,0.).rgb,1.);vec4 q=uFwd*vec4(clamp(v,-1.,1.),textureLod(uDep,u,0.).r*2.-1.,1.);float d=q.z/q.w*.5+.5;gl_FragDepth=min(d+(1.-d)*.003,.999999);}`, { order: -10, side: T.DoubleSide, ...only(bit, mask) }), { uCol: null, uDep: null, uFwd: new T.Matrix4(), uTile: null, uGrid: new T.Vector4(), uSpan: new T.Vector3() });
-export const faceMat = () => own(m(`precision highp float;in vec3 position;uniform highp sampler2D uDep,uTile;uniform mat4 uFwd;uniform vec4 uAt;out vec2 v;void main(){ivec2 A=ivec2(uAt.xy),T=A/8,p=ivec2(position.xy);int S=int(uAt.z),n=S/8-1;ivec2 a=T+max(p-1,0),b=T+min(p,n);vec2 q=position.xy*8.;
- float z=texelFetch(uDep,A+min(ivec2(q),S-1),0).r,k=min(min(texelFetch(uTile,a,0).r,texelFetch(uTile,b,0).r),min(texelFetch(uTile,ivec2(a.x,b.y),0).r,texelFetch(uTile,ivec2(b.x,a.y),0).r));if((1.-k)>(1.-z)*1.012)z=k;
- v=(uAt.xy+clamp(q,.5,uAt.z-.5))/vec2(uAt.w,uAt.w/1.5);gl_Position=uFwd*vec4(q/uAt.z*2.-1.,z*2.-1.,1.);gl_Position.z=min(gl_Position.z,gl_Position.w*.99999);}`, `precision highp float;uniform sampler2D uCol;in vec2 v;out vec4 o;void main(){o=vec4(textureLod(uCol,v,0.).rgb,1.);}`, { side: T.DoubleSide, ...only(4, 3) }), { uFwd: new T.Matrix4(), uTile: null, uCol: null, uDep: null, uAt: new T.Vector4() });
-export const mats = () => ({
-  solidIn: m(VERT, SOLID), solidMir: m(VERT, SOLID, { defs: '#define MIR\n' }), solidOut: m(VERT, SOLID, { defs: '#define OUTS\n', order: .5 }), rail: m(VERT, SOLID, { defs: '#define RAIL\n' }), floor: m(VERT, FLOORF, { order: .2 }),
+export const mats = () => { const M = full(); for (const k in M) light(M[k], { glass: GLASSL, decal: DECALL, leaf: LEAFL }[k]); return M; };
+const full = () => ({
+  // mach = เครื่องจักร เหมือน solidIn แต่ชุดเบารวมแสงเรืองในเครื่อง (uGlow) ไว้ในตัว ไม่ต้องวาดผิวซ้ำอีกชั้น
+  solidIn: m(VERT, SOLID), mach: own(m(VERT, SOLID, { lite: '#define MACH\n' }), { uGlow: new T.Vector3() }), solidMir: m(VERT, SOLID, { defs: '#define MIR\n' }), solidOut: m(VERT, SOLID, { defs: '#define OUTS\n', order: .5 }), rail: m(VERT, SOLID, { defs: '#define RAIL\n' }), floor: m(VERT, FLOORF, { order: .2 }),
   glass: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;void main(){vec3 N=normalize(vN),V=normalize(uCam-vW);float vn=dot(N,V),F=.035+.9*pw5(1.-clamp(abs(vn),0.,1.));vec3 R=N*(2.*vn)-V,Z=zone(vW.x);bool in_=abs(vW.z)<15.05;vec3 e=in_?envGl(vW,R,Z)*(uInX*(1.-.7*sst(abs(N.y)*2.-.6))):envOut(R,.05);vec3 t=vC*Z*(uInX*.05);float a=.0385+F*.385;o=vec4(tm(e*F*.9+t)*(.24+F),a)*(2.-a);}`, { ...PM, order: 3 }), // ด้านหน้าและด้านหลังแผ่นสะท้อนเหมือนกัน จึงรวมสองชั้นในครั้งเดียว
   decal: m(`precision highp float;in vec3 position,normal,color;in vec2 uv;in float aE;uniform mat4 modelMatrix,viewMatrix,projectionMatrix;out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;out float vE;void main(){vec4 p=modelMatrix*vec4(position,1.);vW=p.xyz;vN=normal;vC=color;vU=uv;vE=aE;gl_Position=projectionMatrix*viewMatrix*p;}`,
     COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;in float vE;out vec4 o;uniform sampler2D uDec;void main(){vec4 d=texture(uDec,vU);if(d.a<.02)discard;d.rgb/=max(d.a,.01);vec3 al=d.rgb*d.rgb*vC,V=normalize(uCam-vW),N=normalize(vN);bool in_=abs(vW.z)<15.4;vec3 Z=zone(vW.x),E=in_?Z*(uInX*(.72+.28*N.y)*.95):uAmb*.8+uSunC*max(dot(N,uSunD),0.)*.8;vec3 R=reflect(-V,N);vec3 c=al*E+(in_?envIn(vW,R,.3,Z)*uInX:envOut(R,.3))*.05;c=mix(c,al*2.6,vE);if(!in_)c=fogit(c,vW);o=vec4(tm(c),d.a);}`, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, order: 2 }),
   sky: m(`precision highp float;in vec3 position;uniform mat4 viewMatrix,projectionMatrix;uniform vec3 uCam;out vec3 d;void main(){d=position;vec4 p=projectionMatrix*viewMatrix*vec4(position*380.+uCam,1.);gl_Position=p;}`, COMMON + `in vec3 d;out vec4 o;void main(){vec3 R=normalize(d);vec3 c=sky(R);vec2 q=R.xz/(max(R.y,.0)+.16);vec4 n=texture(uDet,vec3(q*.055,7.)),n2=texture(uDet,vec3(q*.17+.3,7.));float k=smoothstep(.5,.78,n.r*.68+n2.g*.36)*smoothstep(.0,.16,R.y);c=mix(c,uSkyH*.75+uSunC*(.32+.5*pow(max(dot(R,uSunD),0.),3.)),k*.72);o=enc(c);}`, { side: T.BackSide, depthWrite: false }),
-  leaf: m(`precision highp float;in vec3 position,normal;in vec4 color,aB;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;centroid out vec2 vB;void main(){vW=position;vN=normal;vC=color.rgb*color.rgb;vU=uv;vB=aB.xy;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;out vec4 o;uniform sampler2D uWaf;void main(){vec4 d=texture(uWaf,vU);float a=(d.a-.42)/max(fwidth(d.a),.001)+.5;if(a<.1)discard;vec3 N=normalize(vN),V=normalize(uCam-vW);float ao=vB.x*vB.x,nl=dot(N,uSunD);vec3 al=vC*(.55+d.g*.9);vec3 c=al*(uSunC*(max(nl*.72+.28,0.)*vB.y+pow(max(dot(-V,uSunD),0.),4.)*.5*vB.y)+uAmb*(.66+.34*N.y)*ao*1.15);o=vec4(tm(fogit(c,vW)),clamp(a,0.,1.));}`, { side: T.DoubleSide, alphaToCoverage: true, order: .6 }),
+  leaf: m(`precision highp float;in vec3 position,normal;in vec4 color,aB;in vec2 uv;uniform mat4 viewMatrix,projectionMatrix;out vec3 vW;centroid out vec3 vN,vC;out vec2 vU;centroid out vec2 vB;void main(){vW=position;vN=normal;vC=color.rgb*color.rgb;vU=uv;vB=aB.xy;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;out vec4 o;uniform sampler2D uWaf;void main(){vec4 d=texture(uWaf,vU);float a=(d.a-.42)/max(fwidth(d.a),.001)+.5;if(a<.1)discard;vec3 N=normalize(vN),V=normalize(uCam-vW);float ao=vB.x*vB.x,nl=dot(N,uSunD);vec3 al=vC*(.55+d.g*.9);vec3 c=al*(uSunC*(max(nl*.72+.28,0.)*vB.y+pow(max(dot(-V,uSunD),0.),4.)*.5*vB.y)+uAmb*(.66+.34*N.y)*ao*1.15);o=vec4(tm(fogit(c,vW)),clamp(a,0.,1.));}`, { side: T.DoubleSide, alphaToCoverage: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.ZeroFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, order: .6 }),
   ceil: m(VERT, COMMON + `in vec3 vW;centroid in vec3 vN,vC;in vec2 vU;centroid in vec2 vB;flat in vec4 vM;out vec4 o;void main(){float d=length(uCam-vW),b=.02+d*.0015;float p=panel(vW.xz,max(b,length(fwidth(vW.xz))*.6));vec2 g=abs(fract(vW.xz/vec2(1.5,1.25))-.5);float j=smoothstep(.47,.49,max(g.x,g.y));vec3 c=zone(vW.x)*uInX*mix(.42*(1.-j*.5),3.4,p);o=enc(c);}`),
-  // ภาพฉากนิ่งที่เก็บไว้ -> จอ: comp = กล้องตรงกันพอดี, copy = แถบเล็กลงภาพใหญ่ (พิกเซลขอบบางจุดได้ความลึกเป็น 0 ใช้ของข้างๆ แทน), warp = เลื่อนภาพตามความลึกจริงให้ตรงกับกล้องตอนนี้
+  // ภาพฉากนิ่งที่เก็บไว้ -> จอ: comp = กล้องตรงกันพอดี, copy = แถบเล็กลงภาพใหญ่ (พิกเซลขอบบางจุดได้ความลึกเป็น 0 ใช้ของข้างๆ แทน)
   comp: m(QUAD, `precision highp float;uniform sampler2D uCol;uniform highp sampler2D uDep;in vec2 v;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);o=vec4(texelFetch(uCol,p,0).rgb,1.);gl_FragDepth=texelFetch(uDep,p,0).r;}`, { depthFunc: T.AlwaysDepth, order: -10 }),
-  copy: own(m(QUAD, COPY, { depthFunc: T.AlwaysDepth }), { uCol: null, uDep: null }), fcopy: own(m(QUAD, COPY, { depthFunc: T.AlwaysDepth }), { uCol: null, uDep: null, uOff: new T.Vector2() }),
-  // ความลึกที่ใกล้ที่สุดในแต่ละช่องของตาข่าย
-  tile: own(m(QUAD, TILE, { depthFunc: T.AlwaysDepth }), { uDep: null }), ftile: own(m(QUAD, TILE, { depthFunc: T.AlwaysDepth }), { uDep: null, uRes: new T.Vector2() }),
-  // เลื่อนตาข่ายตามความลึกจริง: จุดใกล้ขอบวัตถุยึดกับของที่อยู่หน้ากว่า รูปทรงจึงไม่แตก   ดันความลึกถอยหลังนิดเดียวให้ของที่แนบผิวไม่จม
-  // warp = ภาพที่ครบแล้ว, warp2 = แถบของภาพใหม่ที่วาดเสร็จไปก่อน (ช่อง uSpan.x ถึง uSpan.y) ทับอยู่หน้าสุด   uSpan.z = ยืดขอบภาพออกไปเท่าไร
-  warp: warp(2, 1), warp2: warp(1, 0),
-  // ภาพรอบตัว 6 ด้าน วาดเฉพาะจุดที่ภาพหลักไปไม่ถึง: face = เลื่อนตามความลึกจริง, dome = ดูตามทิศอย่างเดียว อุดทุกจุดที่ยังเหลือ
-  face: faceMat(),
-  dome: own(m(`precision highp float;in vec3 position;uniform mat4 uInv;out vec3 d;void main(){vec4 a=uInv*vec4(position.xy,1.,1.),b=uInv*vec4(position.xy,-1.,1.);d=a.xyz/a.w-b.xyz/b.w;gl_Position=vec4(position.xy,.99998,1.);}`, `precision highp float;uniform sampler2D uCol;uniform mat3 uAx[6];uniform float uK;in vec3 d;out vec4 o;void main(){vec3 b=vec3(0.,0.,-1.);int f=0;for(int i=0;i<6;i++){vec3 q=d*uAx[i];if(q.z>b.z){b=q;f=i;}}vec2 u=clamp(b.xy/(b.z*uK)*.5+.5,.002,.998);o=vec4(textureLod(uCol,(u+vec2(f%3,f/3))/vec2(3.,2.),0.).rgb,1.);}`, only(8, 7)), { uCol: null, uInv: new T.Matrix4(), uAx: [], uK: 1 }),
+  copy: own(m(QUAD, COPY, { depthFunc: T.AlwaysDepth }), { uCol: null, uDep: null }),
   // วัตถุขยับ
   paint: inst(MATS_(0, .34, 0, 0)), metal: inst(MATS_(1, .22, 0, 1)), mirror: inst(MATS_(1, .04, 0, 7)), hot: inst(MATS_(0, 1, 1, 7)), multi: inst(null), multiOut: inst(null, '#define INST\n#define OUTS\n'), wafer: inst(MATS_(1, .16, 0, 7), '#define INST\n#define WAFER\n'), copper: inst(MATS_(1, .2, 0, 7), '#define INST\n#define WAFER\n'),
   add: m(FLAT.replace('in vec2 uv;', 'in vec2 uv;in vec3 normal;uniform vec3 uCam;').replace('v=uv;', 'vec3 n=normalize(mat3(I)*normal),w=(I*vec4(position,1.)).xyz;v=vec2(abs(dot(n,normalize(uCam-w))),0.);'), COMMON + `in vec2 v;in vec3 c;in float t;out vec4 o;void main(){o=vec4(c*(.35+.65*v.x),0.);}`, { ...ADD, order: 5, add: 1 }),

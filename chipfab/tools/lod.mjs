@@ -1,6 +1,6 @@
 // ลดรูปโมเดลล่วงหน้าหลายระดับ ทีละชิ้นส่วน: ตอนเล่นเลือกระดับที่ผิดจากของจริงไม่ถึงหนึ่งพิกเซล จึงมองไม่เห็นความต่าง
 import { MeshoptSimplifier as MS, MeshoptEncoder as ME } from 'meshoptimizer'; await MS.ready; await ME.ready;
-export const ERR = [.008, .025, .07, .2], ERRM = [.003, .01, .03, .08, .2]; // ERRM ใช้กับเครื่องจักรซึ่งดูใกล้กว่า
+export const ERR = [.008, .025, .07, .2], ERRM = [.003, .01, .03, .08]; // ERRM ใช้กับเครื่องจักรซึ่งดูใกล้กว่า
 // แปลงเรขาคณิตที่รวมแล้วให้อยู่ในรูปเดียวกับแม่แบบ
 export const fromGeo = g => { const a = g.attributes, n = Float32Array.from({ length: a.position.count * 3 }, (_, i) => a.normal.array[(i / 3 | 0) * 4 + i % 3] / 127); return { p: a.position.array, n, m: a.aM.array, i: [g.index.array, [], []], ao: Uint8Array.from({ length: a.position.count }, (_, i) => a.aB.array[i * 4]) }; };
 const varint = a => { const o = []; let p = 0; for (const v of a) { let d = v - p; p = v; d = d < 0 ? -d * 2 - 1 : d * 2; while (d > 127) { o.push(d & 127 | 128); d >>= 7; } o.push(d); } return Uint8Array.from(o); };

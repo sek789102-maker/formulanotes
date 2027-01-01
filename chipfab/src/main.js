@@ -44,7 +44,7 @@ function showcase() {
   const m = new Sim(s); for (const k of ORDER) { const f = MACH[k].zone === 'fab', n = f ? MACH[k].slots / 2 : 5; for (let i = 0; i < n; i++) m.build(k); } // ครึ่งโรงงานที่ใกล้ทางเดินหลัก
   s.money = 99999; s.bare = 60; s.nodes.n5.on = false; s.nodes.n3.on = s.nodes.n2.on = s.nodes.n14a.on = true; for (const x of s.machines) if (!MACH[x.type].litho) x.lv = MACH[x.type].zone === 'fab' ? 4 : 2; m.offline = true; for (let i = 0; i < 500; i++) m.step(.25); m.offline = false; return s;
 }
-const TITLE = { x: -7.5, z: 1.2, yaw: -1.25, pitch: .015 }, SPAWN = { x: -131, z: 92.5, yaw: 1.05, pitch: -.02 };
+const TITLE = { x: -96.5, z: -1.7, yaw: -1.7, pitch: .01 }, SPAWN = { x: -131, z: 92.5, yaw: 1.05, pitch: -.02 };
 function menu() {
   playing = false; world.demo = true; world.fast = false; hud.hidden = $('coach').hidden = true; $('map').hidden = true; $('title').hidden = false; closeP(); load(showcase(), false); world.setWalk(true, TITLE); titleUI();
 }
@@ -147,7 +147,7 @@ function plan(c, w, h, big) {
   g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, w, h); R(CX0, CX1, -CZ, CZ, '#fff'); R(MX0, MX1, MZ0, MZ1, '#e0dccf'); R(Y0, Y1, -CZ, CZ, '#ffe7a6'); R(CX0, CX1, -5.5, 2.5, '#bfe0db'); R(CX0 - 2, CX0 + 2, -2.5, 2.5, '#5fb8ae'); if (big) { g.strokeStyle = '#14262b2e'; g.lineWidth = 1; for (const t of ORDER) if (MACH[t].zone === 'fab' && BAY[t].x0 > CX0) { g.beginPath(); g.moveTo(X(BAY[t].x0), Z(-CZ)); g.lineTo(X(BAY[t].x0), Z(CZ)); g.stroke(); } }
   if (big) for (const t of ORDER) { const s = MACH[t].size, a = Math.max(3, s[0] * k), b = Math.max(3, s[2] * k); g.strokeStyle = '#14262b33'; for (let i = 0; i < MACH[t].slots; i++) { const p = slotPos(t, i); g.strokeRect(X(p.x) - a / 2 + .5, Z(p.z) - b / 2 + .5, a - 1, b - 1); } }
   for (const m of sim.s.machines) { const p = slotPos(m.type, m.slot), s = MACH[m.type].size, a = Math.max(big ? 3 : 2.4, s[0] * k), b = Math.max(big ? 3 : 2.4, s[2] * k); g.fillStyle = world.demo ? MC.run : MC[m.st]; g.fillRect(X(p.x) - a / 2, Z(p.z) - b / 2, a, b); }
-  if (big) { g.fillStyle = '#152024'; g.textAlign = 'center'; g.font = `500 ${Math.max(10.5, Math.min(13, k * 6.5))}px "IBM Plex Sans Thai",sans-serif`; let n = 0; for (const t of ORDER) { const b = BAY[t], f = MACH[t].zone === 'fab'; f ? g.fillText(MACH[t].short, X((b.x0 + b.x1) / 2), n++ % 2 ? 12 : 26) : g.fillText(MACH[t].short, X(MX0 + 36), Z(b.z + 8.4)); } }
+  if (big) { g.fillStyle = '#152024'; g.textAlign = 'center'; g.font = `500 ${Math.max(10.5, Math.min(13, k * 6.5))}px "IBM Plex Sans Thai",sans-serif`; let n = 0; for (const t of ORDER) { const b = BAY[t], f = MACH[t].zone === 'fab'; f ? g.fillText(MACH[t].short, Math.min(X((b.x0 + b.x1) / 2), w - g.measureText(MACH[t].short).width / 2 - 1), n++ % 2 ? 12 : 26) : g.fillText(MACH[t].short, X(MX0 + 36), Z(b.z + 8.4)); } }
   g.strokeStyle = '#14262b66'; g.lineWidth = big ? 2 : 1.2; g.strokeRect(X(CX0), Z(-CZ), (CX1 - CX0) * k, CZ * 2 * k); g.strokeRect(X(MX0), Z(MZ0), (MX1 - MX0) * k, (MZ1 - MZ0) * k);
   const W = world.walk; if (W) { const r = big ? 9 : 6; g.save(); g.translate(X(W.x), Z(W.z)); g.rotate(-W.yaw); g.fillStyle = '#137f7930'; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * 3.6, -Math.PI / 2 - .75, -Math.PI / 2 + .75); g.fill(); g.fillStyle = '#137f79'; g.strokeStyle = '#fff'; g.lineWidth = big ? 2 : 1.5; g.beginPath(); g.moveTo(0, -r); g.lineTo(r * .72, r * .75); g.lineTo(0, r * .35); g.lineTo(-r * .72, r * .75); g.closePath(); g.fill(); g.stroke(); g.restore(); }
   return { k, top };
@@ -270,6 +270,6 @@ function tick(now) {
   }
   if ((ts += dt) > 10) { ts = 0; save(); }
 }
-window.__game = { get sim() { return sim; }, world, A };
+window.__game = { get sim() { return sim; }, world, A, MACH };
 applyLang(true); meter();
 (document.fonts?.load ? Promise.race([Promise.all(['600 40px "Chakra Petch"', '500 15px "IBM Plex Sans Thai"'].map(f => document.fonts.load(f, 'กA'))), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve()).catch(() => { }).then(() => world.init(p => { const b = $('lbar'); if (b) b.style.width = p * 100 + '%'; return new Promise(r => setTimeout(r, 0)); })).then(() => { setQ(opt.q); clock(); menu(); requestAnimationFrame(t => { loop(t); $('load')?.remove(); }); });

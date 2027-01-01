@@ -16,9 +16,9 @@ const GAIN = { dep: .7, etch: .8 };
 // ความเพี้ยนสูงสุด (เมตร) ของโมเดลแต่ละระดับ ต้องตรงกับ tools/lod.mjs
 // ระยะจากกล้องถึงช่อง 4 เมตรที่ใกล้ที่สุดที่มีของอยู่จริง
 const near2 = (c, x, y, z) => { let m = 1e9; for (let i = 0; i < c.length; i += 3) { const a = Math.max(c[i] - x, 0, x - c[i] - 4), b = Math.max(c[i + 1] - y, 0, y - c[i + 1] - 4), d = Math.max(c[i + 2] - z, 0, z - c[i + 2] - 4); m = Math.min(m, a * a + b * b + d * d); } return Math.sqrt(m); };
-const ERR = [0, .008, .025, .07, .2], ERRM = [0, .003, .01, .03, .08, .2], KL = ERR.length, ML = ERRM.length; // KL, ML = ลำดับของโมเดลไกลที่ต่อท้าย
-// ระยะที่เปลี่ยนไปใช้โมเดลไกล [ชิ้นส่วนอาคาร, เครื่องจักร] ตอนกล้องขยับ และตอนภาพนิ่ง
-const FARL = [26, 64], FARS = [55, 90];
+const ERR = [0, .008, .025, .07, .2], ERRM = [0, .003, .01, .03, .08], KL = ERR.length, ML = ERRM.length + 1; // KL, ML = ลำดับของโมเดลไกลที่ต่อท้าย (เครื่องจักรมีโมเดลกลางคั่นอีกขั้นที่ ML - 1)
+// ระยะที่เปลี่ยนโมเดล [ชิ้นส่วนอาคาร -> ไกล, เครื่องจักร -> กลาง, เครื่องจักร -> ไกล] ตอนกล้องขยับ และตอนภาพนิ่ง
+const FARL = [24, 27, 62], FARS = [55, 62, 120];
 // มุมกล้องที่เห็นข้างในเครื่องชัดที่สุด [หมุน, ก้ม, ระยะ]
 const VIEW = { dep: [-.62, .56, 1.05], etch: [.62, .56, 1.05], track: [-.2, .46, 1], implant: [-.3, .5, 1], metal: [-.25, .55, 1], saw: [.25, .5, 1], pack: [-.2, .5, .95], metro: [-.25, .34, 1], arc: [-.3, .36, 1], cz: [-.3, .26, .95] };
 // ใช้จุดยอดชุดเดียวกัน แต่วาดคนละช่วง
@@ -105,8 +105,8 @@ export class World {
   // ---------- เรขาคณิต ----------
   bake(t, k) { const a = this.sec(k, 0), g = k[0] === 'm' && this.sec(k, 2), n = t.p.length / 3; if (!a || a.length !== n) { console.warn('แสงที่อบไว้ไม่ตรงกับโมเดล', k, n, a?.length); for (let i = 0; i < n; i++) t.b[i * 4] = 150 + 90 * clamp(t.p[i * 3 + 1] / 2, 0, 1) * (t.n[i * 3 + 1] * .3 + .7); return t; } for (let i = 0; i < n; i++) { t.b[i * 4] = a[i]; if (g) t.b[i * 4 + 1] = g[i]; } return t; }
   geo(type) {
-    if (this.geos[type]) return this.geos[type]; const t = template(type), M = this.m; this.bake(t.o, 'm:' + type); const op = merge([{ t: t.o }]), lod = pack(this.lods('m:' + type, op)[0]), fa = this.sec('F:' + type, 0), dec = mergeDecals([{ t: t.d }], this.uv), gls = t.g && merge([{ t: t.g }]);
-    const fg = fa ? facet(op, this.unpack(fa)) : rough(lod.at(-1), .45), G = this.geos[type] = { lod: [...lod, fg], glow: [], op: null }; G.op = new Crowd(this.st, G.lod, M.mach, { glow: 1, order: -1 }); G.rf = new Crowd(this.rf, [fg], M.mir); G.dec = dec && new Crowd(this.st, [dec], M.decal); G.gls = gls && new Crowd(this.dy, [gls], M.glass); G.all = [G.op, G.rf, G.dec, G.gls].filter(Boolean);
+    if (this.geos[type]) return this.geos[type]; const t = template(type), M = this.m; this.bake(t.o, 'm:' + type); const op = merge([{ t: t.o }]), lod = pack(this.lods('m:' + type, op)[0]), fa = [1, 0].map(i => this.sec('F:' + type, i)), dec = mergeDecals([{ t: t.d }], this.uv), gls = t.g && merge([{ t: t.g }]);
+    const [mg, fg] = fa.map((a, i) => a ? facet(op, this.unpack(a)) : rough(lod.at(-1), i ? .5 : .25)), G = this.geos[type] = { lod: [...lod, mg, fg], glow: [], op: null }; G.op = new Crowd(this.st, G.lod, M.mach, { glow: 1, order: -1 }); G.rf = new Crowd(this.rf, [fg], M.mir); G.dec = dec && new Crowd(this.st, [dec], M.decal); G.gls = gls && new Crowd(this.dy, [gls], M.glass); G.all = [G.op, G.rf, G.dec, G.gls].filter(Boolean);
     if (GLOW[type]) { G.gc = new T.Color(GLOW[type].c); G.tile = this.gl.indexOf(type); }
     t.o = t.g = t.d = null; return G;
   }
@@ -256,7 +256,7 @@ export class World {
     Object.assign(w, { x, z, yaw, pitch, y: yaw, p: pitch, turn: null }); this.vel = [0, 0]; this.place(); this.cam.updateMatrixWorld(); this.herd(true); this.slow = 0; this.door = Math.hypot(x - CX0, z) < 8 ? 1 : 0;
   }
   // ยืนหน้าเครื่อง ห่างพอให้เห็นทั้งเครื่อง
-  stand(type, slot) { const p = slotPos(type, slot), s = MACH[type].size, room = MACH[type].zone === 'mat' ? 9 : 5.1; return { x: p.x + Math.min(1, s[0] * .1), z: p.z + s[2] / 2 + clamp(s[0] * .92, 4, room) }; }
+  stand(type, slot) { const p = slotPos(type, slot), s = MACH[type].size, room = MACH[type].zone === 'mat' ? 9 : 5.1; return { x: p.x + Math.min(1, s[0] * .1), z: Math.min(p.z + s[2] / 2 + clamp(s[0] * .92, 4, room), MACH[type].zone === 'mat' ? 99 : Math.min(p.z + 6.3, CZ - 1.75)) }; }
   // หันไปหาจุดนั้นแบบนุ่ม
   face(x, y, z) { const w = this.walk; if (!w) return; const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz); let t = Math.atan2(-dx, -dz); t = w.yaw + Math.atan2(Math.sin(t - w.yaw), Math.cos(t - w.yaw)); w.turn = [t, clamp(Math.atan2(y - 1.66, d), -.5, .4)]; }
   place() { const w = this.walk; this.cam.position.set(w.x, (this.fast ? 1.52 : 1.66) + Math.sin(w.bob * 2) * .025, w.z); this.cam.rotation.set(w.p, w.y, 0, 'YXZ'); }
@@ -289,7 +289,8 @@ export class World {
   inView(x, y, z, r, F = this.fr) { const p = F.planes; for (let i = 0; i < 6; i++) { const n = p[i].normal; if (n.x * x + n.y * y + n.z * z + p[i].constant < -r) return false; } return true; }
   // ระยะจากกล้องถึงผิวเครื่อง และอยู่ในจอไหม
   scan() { const P = this.cam.position; for (const o of this.mm.values()) { const s = MACH[o.type].size; o.d = Math.max(.6, Math.hypot(Math.max(0, Math.abs(o.p.x - P.x) - s[0] / 2), Math.max(0, P.y - s[1]), Math.max(0, Math.abs(o.p.z - P.z) - s[2] / 2 - .4))); o.vis = !o.hide && this.sees(o.side) && this.inView(o.p.x, 1.6, o.p.z, o.r + .6); } }
-  mlv(o, L) { return o.d > L.far[1] ? ML : this.level(L.ppm / o.d, L.thr, ERRM); } // ML = โมเดลไกล
+  // ระดับโมเดลของเครื่อง  เครื่องที่มีแถวอื่นกับแนวท่อบังอยู่ (k แถว) เห็นแค่ลอดช่อง จึงหยาบได้เร็วกว่าเครื่องในทางเดินเดียวกัน
+  mlv(o, L) { const z = L.P.z - o.p.z, k = o.side === 2 && this.walk ? z > 0 ? Math.max(0, Math.floor((z - 2) / 12)) : 1 + Math.floor(-z / 12) : 0, d = o.d * (1 + .55 * k); return d > L.far[2] ? ML : d > L.far[1] ? ML - 1 : this.level(L.ppm / o.d, L.thr * (1 + .8 * k), ERRM); }
   // จัดว่าเฟรมนี้ต้องวาดอะไรบ้าง ระดับไหน  thr = ความเพี้ยนที่ยอมได้ (พิกเซล) ของเครื่องจักร, kt ของอาคาร, out นอกอาคาร   o.lv = ระดับที่กำลังขึ้นจอ ใช้วางแสงเรืองให้แนบผิวเดียวกัน
   fill(L, F = this.fr) {
     const { P, ppm, far } = L, px = P.x, py = P.y, pz = P.z, t = this.walk ? null : this.cutZ;

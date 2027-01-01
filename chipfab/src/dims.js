@@ -1,3 +1,3 @@
 // ขอบเขตของแผนที่แสงบนพื้น (ใช้ร่วมกันระหว่าง shader กับตัวอบแสง)
-import { MAT_X0, FAB_X1 } from './data.js';
-export const FLOOR = { x0: MAT_X0 - 1, x1: FAB_X1 + 1, z0: -16, z1: 16, w: 1024, h: 288 }, GND = { x0: -112, x1: 112, z0: -64, z1: 64, w: 1120, h: 640 };
+import { MX0, CX1, CZ } from './data.js';
+export const FLOOR = { x0: MX0 - 1, x1: CX1 + 1, z0: -CZ - 1, z1: CZ + 1, w: 2528, h: 1439 }, GND = { x0: -256, x1: -32, z0: 96, z1: 166, w: 1120, h: 348 };

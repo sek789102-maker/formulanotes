@@ -18,3 +18,7 @@ export function lods(T, ao, glow, bins = 1, binOf = () => 0, err = ERR) {
   }
   const R = []; for (const L of out) for (const a of L) { const I = Uint32Array.from(a); if (I.length && !process.env.NR) { const mx = I.reduce((x, y) => Math.max(x, y), 0) + 1, J = I.slice(), [re] = ME.reorderMesh(J, true, true), inv = new Uint32Array(mx); re.forEach((n, o) => { if (n < mx) inv[n] = o; }); for (let i = 0; i < J.length; i++) J[i] = inv[J[i]]; R.push(varint(J)); R.at(-1).n = J.length / 3; } else { R.push(varint(I)); R.at(-1).n = I.length / 3; } } return R;
 }
+// โมเดลไกล: เหลือไม่กี่ร้อยสามเหลี่ยม ใช้เมื่อเครื่องอยู่ไกลจนสูงไม่กี่สิบพิกเซล
+export function farOf(T, tri = 300) {
+  const I = Uint32Array.from([...T.i[0], ...T.i[1], ...T.i[2]].filter((_, i, a) => T.m[a[i - i % 3] * 4 + 2] < 128)), P = Float32Array.from(T.p), [J] = MS.simplifySloppy(I, P, 3, null, tri * 3, .2), r = varint(J); r.n = J.length / 3; return r;
+}

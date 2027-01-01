@@ -12,50 +12,57 @@ export const RES = {
 
 // w = ความกว้างของช่องเครื่อง, size = ขนาดตัวเครื่อง (กว้าง,สูง,ลึก)
 export const MACH = {
-  arc:     { zone: 'mat', name: 'เตาอาร์คไฟฟ้า', short: 'หลอมทราย', cost: 4, dur: 13, use: { sand: 4.8, carbon: 2 }, slots: 4, w: 7.6, size: [6, 5, 4.4], accent: 0xff7a1a,
+  arc:     { zone: 'mat', name: 'เตาอาร์คไฟฟ้า', short: 'หลอมทราย', cost: 4, dur: 13, use: { sand: 4.8, carbon: 2 }, w: 7.6, size: [6, 5, 4.4], accent: 0xff7a1a,
     head: 'ทราย → ซิลิคอน 98%', real: 'ทรายควอตซ์ (SiO₂) กับถ่านโค้กถูกหลอมด้วยอาร์คไฟฟ้าที่ราว 2,000 °C คาร์บอนดึงออกซิเจนออกไปเป็น CO เหลือซิลิคอนเกรดโลหะ บริสุทธิ์ราว 98–99% ซึ่งยังสกปรกเกินไปสำหรับทำชิป', eq: 'SiO₂ + 2C → Si + 2CO' },
-  siemens: { zone: 'mat', name: 'เตาซีเมนส์', short: 'ทำบริสุทธิ์', cost: 5, dur: 15, use: { gas: 2 }, slots: 4, w: 6.8, size: [5.4, 5, 4], accent: 0xff9a4a,
+  siemens: { zone: 'mat', name: 'เตาซีเมนส์', short: 'ทำบริสุทธิ์', cost: 5, dur: 15, use: { gas: 2 }, w: 6.8, size: [5.4, 5, 4], accent: 0xff9a4a,
     head: 'ซิลิคอน 98% → 99.999999999%', real: 'เปลี่ยนซิลิคอนเป็นแก๊สไตรคลอโรซิเลน (SiHCl₃) กลั่นแยกสิ่งเจือปน แล้วปล่อยเข้าเตาให้ซิลิคอนเกาะบนแท่งร้อนราว 1,100 °C จนอ้วนขึ้นเรื่อยๆ ได้โพลีซิลิคอนบริสุทธิ์ระดับ 9–11 ตัวเก้า', eq: 'SiHCl₃ + H₂ → Si + 3HCl' },
-  cz:      { zone: 'mat', name: 'เครื่องดึงผลึก CZ', short: 'ดึงผลึก', cost: 5, dur: 16, use: {}, slots: 4, w: 5.6, size: [3.8, 6.8, 3.8], accent: 0xffb15c,
+  cz:      { zone: 'mat', name: 'เครื่องดึงผลึก CZ', short: 'ดึงผลึก', cost: 5, dur: 16, use: {}, w: 5.6, size: [3.8, 6.8, 3.8], accent: 0xffb15c,
     head: 'โพลีซิลิคอน → แท่งผลึกเดี่ยว', real: 'วิธี Czochralski: หลอมโพลีซิลิคอนที่ 1,414 °C ในเบ้าควอตซ์ จุ่มผลึกต้นแบบแล้วค่อยๆ หมุนพร้อมดึงขึ้น อะตอมเรียงตัวตามผลึกต้นแบบจนได้แท่งผลึกเดี่ยวขนาด 300 มม.' },
-  saw:     { zone: 'mat', name: 'เลื่อยลวด + ขัดเงา', short: 'หั่นเวเฟอร์', cost: 3, dur: 11, use: {}, slots: 4, w: 6, size: [4.8, 2.7, 3.4], accent: 0x8fb7c9,
+  saw:     { zone: 'mat', name: 'เลื่อยลวด + ขัดเงา', short: 'หั่นเวเฟอร์', cost: 3, dur: 11, use: {}, w: 6, size: [4.8, 2.7, 3.4], accent: 0x8fb7c9,
     head: 'แท่งผลึก → เวเฟอร์เปล่า 8 กล่อง', real: 'ลวดเพชรหลายร้อยเส้นหั่นแท่งผลึกเป็นแผ่นหนาไม่ถึง 1 มม. พร้อมกัน แล้วขัดด้วยเคมีและกล (CMP) จนผิวเรียบระดับอะตอม เนื้อซิลิคอนเกือบครึ่งหายไปเป็นผงเลื่อย' },
 
-  dep:     { zone: 'fab', name: 'เครื่องเคลือบฟิล์ม CVD/ALD', short: 'เคลือบฟิล์ม', cost: 5, dur: 5, use: { gas: 1 }, slots: 4, w: 6.8, size: [5.4, 3, 4.4], accent: 0x3aa6a0,
+  dep:     { zone: 'fab', name: 'เครื่องเคลือบฟิล์ม CVD/ALD', short: 'เคลือบฟิล์ม', cost: 5, dur: 5, use: { gas: 1 }, w: 6.8, size: [5.4, 3, 4.4], accent: 0x3aa6a0,
     head: 'สร้างชั้นฟิล์มบางบนเวเฟอร์', real: 'ปล่อยแก๊สให้ทำปฏิกิริยาบนผิวเวเฟอร์จนเกิดชั้นฟิล์มฉนวนหรือตัวนำ ถ้าเป็น ALD จะวางทีละชั้นอะตอม คุมความหนาได้ละเอียดกว่า 1 นาโนเมตร' },
-  track:   { zone: 'fab', name: 'เครื่องเคลือบสารไวแสง', short: 'สารไวแสง', cost: 4, dur: 2.6, use: { resist: 1 }, slots: 4, w: 6, size: [4.8, 2.7, 3.6], accent: 0xf0a020,
+  track:   { zone: 'fab', name: 'เครื่องเคลือบสารไวแสง', short: 'สารไวแสง', cost: 4, dur: 2.6, use: { resist: 1 }, w: 6, size: [4.8, 2.7, 3.6], accent: 0xf0a020,
     head: 'หยดสารไวแสงแล้วหมุน', real: 'หยดสารไวแสงกลางแผ่นแล้วหมุนเร็วหลายพันรอบต่อนาทีให้แผ่บางเท่ากันทั้งแผ่น จากนั้นอบ โซนนี้ใช้ไฟสีเหลืองทั้งหมด เพราะแสงขาวจะทำให้สารไวแสงเสีย' },
-  krf:     { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง DUV KrF', short: 'DUV 248', cost: 12, dur: 3.6, use: {}, slots: 4, w: 7, size: [5.8, 3.4, 4.2], accent: 0x5a7bff,
+  krf:     { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง DUV KrF', short: 'DUV 248', cost: 12, dur: 3.6, use: {}, w: 7, size: [5.8, 3.4, 4.2], accent: 0x5a7bff,
     head: 'แสงเลเซอร์ 248 นาโนเมตร', real: 'เลเซอร์คริปทอนฟลูออไรด์ความยาวคลื่น 248 นม. ส่องผ่านแผ่นลาย (reticle) แล้วเลนส์ย่อภาพลง 4 เท่าไปลงบนเวเฟอร์ ทีละช่อง สแกนไปทั้งแผ่น' },
-  arfi:    { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง DUV จุ่มน้ำ ArFi', short: 'DUV 193i', cost: 75, dur: 4, use: {}, slots: 4, w: 7, size: [5.8, 3.4, 4.2], accent: 0x2f9bff,
+  arfi:    { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง DUV จุ่มน้ำ ArFi', short: 'DUV 193i', cost: 75, dur: 4, use: {}, w: 7, size: [5.8, 3.4, 4.2], accent: 0x2f9bff,
     head: 'แสง 193 นาโนเมตร + ชั้นน้ำ', real: 'ใช้เลเซอร์อาร์กอนฟลูออไรด์ 193 นม. และมีน้ำบริสุทธิ์คั่นระหว่างเลนส์กับเวเฟอร์ น้ำช่วยหักเหแสงให้โฟกัสได้คมขึ้น (NA 1.35) โหนด 7 นม. รุ่นแรกใช้เครื่องนี้ฉายซ้ำหลายรอบต่อชั้น' },
-  euv:     { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง EUV', short: 'EUV 13.5', cost: 200, dur: 7.5, use: { tin: 0.5 }, slots: 4, w: 12, size: [10.6, 4.2, 4.6], accent: 0x8a5cff,
+  euv:     { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง EUV', short: 'EUV 13.5', cost: 200, dur: 7.5, use: { tin: 0.5 }, w: 12, size: [10.6, 4.2, 4.6], accent: 0x8a5cff,
     head: 'ยิงหยดดีบุกให้เกิดแสง 13.5 นาโนเมตร', real: 'หยดดีบุกหลอมเหลวขนาดราว 30 ไมครอน ถูกปล่อยราว 50,000 หยดต่อวินาที เลเซอร์ CO₂ ยิงหยดละสองครั้ง: นัดแรกตบให้แบน นัดที่สองทำให้กลายเป็นพลาสมาร้อนกว่า 200,000 °C ปล่อยแสง EUV ออกมา แสงนี้ถูกอากาศและแก้วดูดกลืน จึงต้องอยู่ในสุญญากาศและใช้กระจกโมลิบดีนัม/ซิลิคอนหลายสิบชั้นแทนเลนส์ สะท้อนได้ราว 70% ต่อบาน แสงที่ไปถึงเวเฟอร์จึงเหลือเพียงไม่กี่เปอร์เซ็นต์' },
-  hina:    { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง High-NA EUV', short: 'High-NA', cost: 380, dur: 7.5, use: { tin: 0.8 }, slots: 3, w: 13, size: [11.6, 4.6, 4.8], accent: 0xd14bd8,
+  hina:    { zone: 'fab', litho: 1, name: 'เครื่องฉายแสง High-NA EUV', short: 'High-NA', cost: 380, dur: 7.5, use: { tin: 0.8 }, w: 13, size: [11.6, 4.6, 4.8], accent: 0xd14bd8,
     head: 'EUV กระจกใหญ่ขึ้น NA 0.55', real: 'ใช้แสง 13.5 นม. เหมือน EUV เดิม แต่กระจกใหญ่ขึ้นมาก รับแสงมุมกว้างกว่า (NA 0.55 จากเดิม 0.33) วาดเส้นละเอียดได้ราว 8 นม. ในการฉายครั้งเดียว เครื่องหนักราว 150 ตัน' },
-  etch:    { zone: 'fab', name: 'เครื่องกัดพลาสมา', short: 'กัดลาย', cost: 5, dur: 3.6, use: { gas: 1 }, slots: 4, w: 6.8, size: [5.4, 3, 4.4], accent: 0xb04bff,
+  etch:    { zone: 'fab', name: 'เครื่องกัดพลาสมา', short: 'กัดลาย', cost: 5, dur: 3.6, use: { gas: 1 }, w: 6.8, size: [5.4, 3, 4.4], accent: 0xb04bff,
     head: 'กัดส่วนที่ไม่ต้องการออก', real: 'แก๊สฟลูออรีนหรือคลอรีนถูกทำให้เป็นพลาสมา แล้วเร่งไอออนให้พุ่งตรงลงกัดเฉพาะส่วนที่สารไวแสงเปิดไว้ ได้ร่องลึกผนังตั้งฉากระดับนาโนเมตร' },
-  implant: { zone: 'fab', name: 'เครื่องยิงไอออน', short: 'ยิงไอออน', cost: 4, dur: 3.2, use: { gas: 0.5 }, slots: 4, w: 7.4, size: [6.2, 2.9, 4], accent: 0x35c8e8,
+  implant: { zone: 'fab', name: 'เครื่องยิงไอออน', short: 'ยิงไอออน', cost: 4, dur: 3.2, use: { gas: 0.5 }, w: 7.4, size: [6.2, 2.9, 4], accent: 0x35c8e8,
     head: 'ฝังโบรอน/ฟอสฟอรัสให้เป็นทรานซิสเตอร์', real: 'เร่งไอออนโบรอน ฟอสฟอรัส หรืออาร์เซนิกด้วยไฟฟ้าแรงสูง ผ่านแม่เหล็กโค้งเพื่อคัดเฉพาะไอออนที่ต้องการ แล้วฝังลงในซิลิคอนเพื่อกำหนดบริเวณนำไฟฟ้า จากนั้นอบซ่อมผลึก' },
-  metal:   { zone: 'fab', name: 'ชุบทองแดง + ขัด CMP', short: 'เดินสาย', cost: 5, dur: 4.4, use: { metal: 0.6 }, slots: 4, w: 6.8, size: [5.4, 2.8, 4], accent: 0xd07a3c,
+  metal:   { zone: 'fab', name: 'ชุบทองแดง + ขัด CMP', short: 'เดินสาย', cost: 5, dur: 4.4, use: { metal: 0.6 }, w: 6.8, size: [5.4, 2.8, 4], accent: 0xd07a3c,
     head: 'เดินสายทองแดงเชื่อมทรานซิสเตอร์', real: 'ชุบทองแดงลงในร่องที่กัดไว้ แล้วขัดส่วนเกินออกจนเรียบด้วยแป้นหมุนกับน้ำยาสลารี ชิปสมัยใหม่มีสายทองแดงซ้อนกันสิบกว่าชั้น' },
-  metro:   { zone: 'fab', name: 'เครื่องตรวจจุดบกพร่อง', short: 'ตรวจวัด', cost: 9, dur: 3, use: {}, slots: 3, w: 5.4, size: [4, 2.7, 3.4], accent: 0x44c07a, optional: true,
+  metro:   { zone: 'fab', name: 'เครื่องตรวจจุดบกพร่อง', short: 'ตรวจวัด', cost: 9, dur: 3, use: {}, w: 5.4, size: [4, 2.7, 3.4], accent: 0x44c07a, optional: true,
     head: 'หาตำหนิเล็กกว่าไวรัส', real: 'ใช้แสงและลำอิเล็กตรอนสแกนหาฝุ่น รอยขาด และลายเหลื่อมกัน ข้อมูลที่ได้ใช้ปรับเครื่องอื่นทันที ในเกมลดความหนาแน่นตำหนิลง 28%' },
-  pack:    { zone: 'fab', name: 'ทดสอบ ตัด และบรรจุ', short: 'ตัด+บรรจุ', cost: 4, dur: 4.5, use: {}, slots: 4, w: 7, size: [5.8, 2.6, 3.8], accent: 0xe8c33a,
+  pack:    { zone: 'fab', name: 'ทดสอบ ตัด และบรรจุ', short: 'ตัด+บรรจุ', cost: 4, dur: 4.5, use: {}, w: 7, size: [5.8, 2.6, 3.8], accent: 0xe8c33a,
     head: 'เวเฟอร์ → ชิปพร้อมขาย', real: 'ใช้เข็มจิ้มทดสอบทุกดาย ทำแผนที่ว่าดายไหนเสีย แล้วตัดด้วยใบเพชรหรือเลเซอร์ คัดเฉพาะดายดีไปติดบนฐานและครอบบรรจุภัณฑ์' },
 };
 export const ORDER = ['arc','siemens','cz','saw','dep','track','krf','arfi','euv','hina','etch','implant','metal','metro','pack'];
 
-// ผังโรงงาน: แต่ละชนิดมี 1 แถวเครื่อง (bay) เรียงซ้าย → ขวาตามลำดับผลิตจริง
-export const ROWS = [-11.4, -3.9, 3.7, 11.2];
-export const ROW_ORDER = [2, 1, 3, 0];
-export const HALF_D = 15;
-export const BAY = {};
-let x = -52; const GAP = 3;
-for (const k of ORDER) { if (k === 'dep') x += GAP; const w = MACH[k].w; BAY[k] = { x0: x, x1: x + w, x: x + w / 2 }; x += w; }
-export const MAT_X0 = BAY.arc.x0 - 1, MAT_X1 = BAY.saw.x1 + 1, FAB_X0 = BAY.dep.x0 - 1, FAB_X1 = BAY.pack.x1 + 1.5;
-export const slotPos = (type, slot) => ({ x: BAY[type].x, z: ROWS[slot] });
-export const portPos = (type, slot) => ({ x: BAY[type].x, z: ROWS[slot] + MACH[type].size[2] / 2 + 0.55 });
+// ---------- ผังโรงงาน (เมตร) ----------
+// ห้องสะอาดกว้างเท่าโรงงานจริงหนึ่งเฟส 288 x 204 ม. วางบนตาราง 12 ม. แบ่งตามแนวยาวเป็นโซนละหนึ่งขั้นตอน มีทางเดินหลักอยู่กลางห้อง (z = 0)
+// ทิศตะวันตกต่อกับโรงวัตถุดิบ 72 x 114 ม. เพดานสูง 12 ม. ทุกเครื่องหันหน้าไปทาง +z
+export const GRID = 12, CX0 = -108, CX1 = 180, CZ = 102, MX0 = -180, MX1 = CX0, MZ0 = -12, MZ1 = CZ, H = 6.4, HM = 12, RAIL = 5.15, LANE = 3.6;
+const COLS = { dep: 2, track: 2, krf: 2, arfi: 2, euv: 3, hina: 3, etch: 2, implant: 2, metal: 2, metro: 2, pack: 2 }, MROW = { arc: 78, siemens: 55, cz: 33, saw: 13 }, MPITCH = 8, MCOL = 8;
+export const ROWN = 8; // จำนวนแถวเครื่องต่อฝั่งของทางเดินหลัก
+// แถวของห้องสะอาด: ใกล้ทางเดินหลักก่อน สลับเหนือใต้
+export const ROWZ = Array.from({ length: ROWN * 2 }, (_, i) => (i % 2 ? 1 : -1) * ((i >> 1) + 1) * GRID);
+export const BAY = {}, SLOT = {};
+{ let x = CX0; for (const k of ORDER) { const mat = MACH[k].zone === 'mat'; if (mat) { const z = MROW[k], L = []; for (let i = 0; i < MCOL; i++) { const j = i % 2 ? (i + 1) / 2 : -i / 2; L.push({ x: (MX0 + MX1) / 2 - 4 + j * MPITCH, z }); } SLOT[k] = L; BAY[k] = { x0: MX0, x1: MX1, x: (MX0 + MX1) / 2, z, lane: MX1 - 2.4 }; }
+  else { const w = COLS[k] * GRID, n = Math.floor((w - LANE) / MACH[k].w + .02), g = (w - LANE) / n, c = [...Array(n).keys()].sort((a, b) => Math.abs(a - (n - 1) / 2) - Math.abs(b - (n - 1) / 2) || a - b); SLOT[k] = ROWZ.flatMap(z => c.map(i => ({ x: x + LANE + (i + .5) * g, z: z - 1 }))); BAY[k] = { x0: x, x1: x + w, x: x + w / 2, z: 0, lane: x + LANE / 2 }; x += w; } MACH[k].slots = SLOT[k].length; } }
+export const Y0 = BAY.track.x0, Y1 = BAY.hina.x1; // โซนไฟเหลือง
+export const slotPos = (type, slot) => SLOT[type][slot] || SLOT[type][0];
+export const portPos = (type, slot) => { const p = slotPos(type, slot); return { x: p.x, z: p.z + MACH[type].size[2] / 2 + 0.55 }; };
+// ระยะขนส่งที่ระบบผลิตใช้คิดเวลา: ย่อจากผังจริง เพราะเวลาในเกมเดินเร็วกว่าจริงมาก ถ้าใช้ระยะจริงรถรางจะกลายเป็นคอขวดของทุกเครื่อง
+const HX = {}, HZ = [3.7, -3.9, 11.2, -11.4]; { let x = -52; for (const k of ORDER) { if (k === 'dep') x += 3; HX[k] = x + MACH[k].w / 2; x += MACH[k].w; } }
+export const haul = (a, sa, b, sb) => { const q = (k, s) => Math.abs(HZ[s % 4] + MACH[k].size[2] / 2 + .55); return Math.abs(HX[a] - HX[b]) + q(a, sa) + q(b, sb); };
 
 // โหนด: area = พื้นที่ดาย มม², wafer = ราคาเวเฟอร์สำเร็จ $ต่อแผ่น, d0/floor = ตำหนิต่อ ซม²
 const P1 = (l) => [l], P2 = (l) => [l, l];

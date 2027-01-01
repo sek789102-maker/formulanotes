@@ -1,22 +1,21 @@
 // ทดสอบเครื่อง: เล่นท่ากล้องตายตัวในโรงงานตัวอย่าง วัดความลื่นจริง แล้วจับเวลาวาดแต่ละส่วนแยกกัน เพื่อรู้ว่าเครื่องนี้หนักตรงไหน
 const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
-// มุมที่ใช้จับเวลา ต้องคงที่ทุกเวอร์ชันจึงเทียบกันได้
-const TOP = { x: 5, z: 2, y: 1, d: 40, az: 0, el: .78 }, WALK = { x: 12, z: 7, yaw: .5, pitch: -.05, mx: 0, mz: 0 };
+// จุดยืนที่ใช้จับเวลา [ทางเดินหลักกลางห้องสะอาด, กลางโรงวัตถุดิบ] ต้องคงที่ทุกเวอร์ชันจึงเทียบกันได้
+const AT = [{ x: -40, z: .2, yaw: -1.35, pitch: -.02 }, { x: -130, z: 90, yaw: .75, pitch: 0 }];
 export class Bench {
   // full ภาพคมทั้งฉาก  live ภาพสดตอนขยับที่ 50%  live1 ภาพสดที่ 100%  tri เฉพาะรูปทรงของภาพสด  mir เงาสะท้อนของภาพสด  rest เฟรมตอนกล้องนิ่ง (ภาพคมที่เก็บไว้ + ของที่ขยับ)
   static COST = ['full', 'live', 'live1', 'tri', 'mir', 'rest'];
   constructor(world, sim) {
-    this.w = world; this.sim = sim; this.i = 0; this.t = 0; this.live = {}; this.cost = [{}, {}]; const W = world, S = this;
-    const put = v => { W.tgt = null; Object.assign(W.g, v); Object.assign(W.c, v); }, walk = () => { W.setWalk(true); Object.assign(W.walk, WALK); };
+    this.w = world; this.sim = sim; this.i = 0; this.t = 0; this.live = {}; this.cost = [{}, {}]; const W = world;
+    const at = (n, fast) => { W.tgt = null; W.fast = !!fast; W.setWalk(true, AT[n]); }, turn = t => { const s = Math.floor(t), d = [1.9, -2.4, 1.6, 2.2, -2.8]; let y = AT[0].yaw; for (let i = 0; i <= Math.min(4, s); i++) y += d[i] * ease((t - i - .1) / .32); W.walk.yaw = y; W.walk.mz = s % 2 ? 0 : -1; };
     // [ชื่อ, วินาที, เริ่ม, ทุกเฟรม]  ชื่อว่าง = อุ่นเครื่อง ไม่นับ
     this.P = [
-      ['', 1.5, () => { W.setWalk(false); put(TOP); }, t => S.orbit(t)], ['top', 4, null, t => S.orbit(t + 1.5)],
-      ['', .7, walk, t => { W.walk.mz = -1; }], ['walk', 5, null, t => { const s = Math.floor(t), d = [1.9, -2.4, 1.6, 2.2, -2.8]; let y = WALK.yaw; for (let i = 0; i <= Math.min(4, s); i++) y += d[i] * ease((t - i - .1) / .32); W.walk.yaw = y; W.walk.mz = s % 2 ? 0 : -1; }],
-      ['', .5, () => { W.walk.mz = 0; }], ['still', 2]];
-    for (const v of [0, 1]) for (const k of ['ready', ...Bench.COST]) this.P.push([null, 0, () => { if (k === 'ready') { v ? walk() : (W.setWalk(false), put(TOP)); W.front = W.job = null; W.rest = 0; } else this.cost[v][k] = this.probe(k); }]);
+      ['', 1.5, () => at(0), t => { W.walk.mz = -1; }], ['walk', 5, null, turn],
+      ['', .7, () => at(0, 1), () => { W.walk.mz = -1; }], ['cart', 5, null, t => { W.walk.mz = -1; W.walk.yaw = AT[0].yaw - .22 + Math.sin(t * 1.3) * .5; }],
+      ['', .8, () => { at(0); }], ['still', 2]];
+    for (const v of [0, 1]) for (const k of ['ready', ...Bench.COST]) this.P.push([null, 0, () => { if (k === 'ready') { at(v); W.front = W.job = null; W.rest = 0; } else this.cost[v][k] = this.probe(k); }]);
     this.len = this.P.reduce((s, p) => s + (p[1] || .35), 0);
   }
-  orbit(t) { const g = this.w.g; g.az = Math.sin(t * .9) * .7; g.x = 5 + Math.sin(t * .7) * 16; g.d = 34 + Math.cos(t * .8) * 8; g.el = .74; }
   get done() { return this.i >= this.P.length; }
   get part() { let s = this.t; for (let i = 0; i < this.i; i++) s += this.P[i][1] || .35; return Math.min(1, s / this.len); }
   // เรียกก่อนวาดทุกเฟรม
@@ -36,5 +35,5 @@ export class Bench {
     let t = 0, n = 1; const go = n => { const a = performance.now(); for (let i = 0; i < n; i++) run(); end(); return performance.now() - a; }; run(); end(); t = go(1); n = Math.max(1, Math.min(12, Math.round(150 / Math.max(t, 1)))); if (n > 1) t = go(n) / n;
     W.comp.visible = true; W.n = n0; W.sc = 0; W.auto = a0; W.front = W.job = null; W.rest = 0; return t;
   }
-  close() { this.w.setWalk(false); this.w.front = this.w.job = null; this.tiny?.dispose(); this.tiny?.depthTexture?.dispose(); }
+  close() { this.w.fast = false; this.w.front = this.w.job = null; this.tiny?.dispose(); this.tiny?.depthTexture?.dispose(); }
 }

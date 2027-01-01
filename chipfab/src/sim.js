@@ -1,5 +1,5 @@
 // ระบบจำลองโรงงาน ไม่ผูกกับกราฟิก จึงทดสอบแยกได้
-import { RES, MACH, ORDER, NODES, NODE_ORDER, ROUTES, CUST, UPG, CAPS, CLEAN, QUESTS, ROW_ORDER, portPos, murphy } from './data.js';
+import { RES, MACH, ORDER, NODES, NODE_ORDER, ROUTES, CUST, UPG, CAPS, CLEAN, QUESTS, portPos, haul, murphy } from './data.js';
 
 import { tr } from './i18n.js';
 
@@ -19,7 +19,9 @@ export function newGame(free = false) {
 }
 
 export class Sim {
-  constructor(s, on = () => {}) { this.s = s; this.on = on; this.income = []; this.rnd = Math.random; this.offline = false; }
+  constructor(s, on = () => {}) { this.s = s; this.on = on; this.income = []; this.rnd = Math.random; this.offline = false; this.lay(); }
+  // เซฟจากผังโรงงานรุ่นก่อน (ก่อน 0.7): ย้ายชิ้นงานที่ค้างอยู่มาไว้ที่ผังใหม่
+  lay() { const s = this.s; if (s.lay === 2) return; s.lay = 2; for (const i of s.items) { const t = MACH[i.at] ? i.at : 'saw', p = portPos(t, 0); i.at = t; i.as = 0; i.x = i.fx = p.x; i.z = i.fz = p.z; i.ft = t; } }
 
   // ---------- สอบถาม ----------
   count(t) { let n = 0; for (const m of this.s.machines) if (m.type === t) n++; return n; }
@@ -54,7 +56,7 @@ export class Sim {
     if (!this.pay(amt * this.resPrice(r))) return false;
     s.res[r] += amt; s.stats.bought[r] = (s.stats.bought[r] || 0) + amt; this.on('buy'); return true;
   }
-  freeSlot(t) { const u = new Set(this.s.machines.filter(m => m.type === t).map(m => m.slot)); return ROW_ORDER.filter(i => i < MACH[t].slots).find(i => !u.has(i)); }
+  freeSlot(t) { const u = new Set(this.s.machines.filter(m => m.type === t).map(m => m.slot)); for (let i = 0; i < MACH[t].slots; i++) if (!u.has(i)) return i; }
   build(t, slot = this.freeSlot(t)) {
     if (slot === undefined || this.s.machines.some(m => m.type === t && m.slot === slot)) return null;
     if (!this.pay(MACH[t].cost)) return null;
@@ -107,7 +109,7 @@ export class Sim {
       const t = this.nextType(it), ms = byType[t]; if (!ms) { it.stuck = t; continue; }
       it.stuck = 0; let b = ms[0], bl = 1e9; for (const m of ms) { const l = (load.get(m.id) + (m.health < 5 ? 5 : 0)) / this.rate(m); if (l < bl) { bl = l; b = m; } }
       load.set(b.id, load.get(b.id) + 1);
-      const p = portPos(b.type, b.slot), d = Math.abs(it.x - p.x) + Math.abs(it.z) + Math.abs(p.z);
+      const d = haul(it.at, it.as || 0, b.type, b.slot);
       it.fx = it.x; it.fz = it.z; it.ft = it.at; it.to = b.id; it.tt = 0; it.td = 1.4 + d / (13 * (1 + 0.4 * s.upg.oht));
     }
     const qn = t => { let n = 0; for (const m of byType[t] || []) n += load.get(m.id); return n; };
@@ -122,7 +124,7 @@ export class Sim {
     // ปล่อยเวเฟอร์เข้าสายผลิต
     if (s.bare > 0) {
       let fab = 0; for (const m of s.machines) if (MACH[m.type].zone === 'fab') fab++;
-      if (this.wip() < 3 + Math.floor(fab * 0.75)) { const n = this.pick(); if (n) { s.bare--; const p = portPos('saw', 2); s.items.push({ id: s.nid++, kind: 'lot', node: n, i: 0, x: p.x, z: p.z, at: 'saw', to: 0, tt: 0, td: 0 }); } }
+      if (this.wip() < 3 + Math.floor(fab * 0.75)) { const n = this.pick(); if (n) { s.bare--; const p = portPos('saw', 0); s.items.push({ id: s.nid++, kind: 'lot', node: n, i: 0, x: p.x, z: p.z, at: 'saw', as: 0, to: 0, tt: 0, td: 0 }); } }
     }
     if (s.upg.autobuy) for (const r in RES) if (s.res[r] < this.cap() * 0.3 && (r !== 'tin' || byType.euv || byType.hina) && s.money > RES[r].pack * this.resPrice(r) * 2) this.buyRes(r, Math.max(1, Math.floor(this.cap() * .5 / RES[r].pack)));
     if (this.offline) return;
@@ -168,12 +170,12 @@ export class Sim {
   }
   finish(m) {
     const s = this.s, p = portPos(m.type, m.slot); m.st = 'idle'; m.done++; m.health = Math.max(0, m.health - 0.55);
-    const mk = kind => s.items.push({ id: s.nid++, kind, x: p.x, z: p.z, at: m.type, to: 0, tt: 0, td: 0 });
+    const mk = kind => s.items.push({ id: s.nid++, kind, x: p.x, z: p.z, at: m.type, as: m.slot, to: 0, tt: 0, td: 0 });
     const idx = s.items.findIndex(i => i.id === m.job), it = s.items[idx];
     if (m.type === 'arc') return mk('mg');
     if (!it) return;
     if (it.kind !== 'lot') { s.items.splice(idx, 1); if (it.kind === 'mg') mk('poly'); else if (it.kind === 'poly') mk('ingot'); else { s.bare += 8; this.on('wafers'); } return; }
-    it.busy = 0; it.to = 0; it.x = p.x; it.z = p.z; it.at = m.type; it.i++;
+    it.busy = 0; it.to = 0; it.x = p.x; it.z = p.z; it.at = m.type; it.as = m.slot; it.i++;
     if (it.i >= ROUTES[it.node].length) {
       s.items.splice(idx, 1); const n = NODES[it.node], y = Math.min(.995, this.yield(it.node) * (0.96 + this.rnd() * 0.08)), good = Math.floor(n.dpw * 1000 * y);
       s.chips[it.node] = (s.chips[it.node] || 0) + good; s.nodes[it.node].lots++; s.stats.lots++;
